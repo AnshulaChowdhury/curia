@@ -96,7 +96,7 @@ export function actionItems(input: {
 }): ActionItem[] {
   const { summary, netWorth, banks } = input;
   const items: ActionItem[] = [];
-  const reconcile = `/budget/budgets?month=${summary.month}`;
+  const reconcile = `/budget/categorize?month=${summary.month}`;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   for (const b of banks) {
     items.push({ key: `bank-${b.id}`, tone: 'bad', strong: b.institution, rest: b.status === 'needs_login' ? 'needs you to log in again' : 'failed to sync', href: '#bud-add', action: 'Fix connection' });

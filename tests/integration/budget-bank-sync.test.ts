@@ -36,6 +36,16 @@ describeIf('bank sync', () => {
 
   const make = (plaid: Partial<PlaidClient>) => new BankSync({ pool, plaid: { accounts: async () => [], ...plaid } as PlaidClient, secrets, budget: new BudgetStore(pool), balances: new AccountStore(pool), logger });
 
+  it('says when a sync brought new transactions, and not otherwise', async () => {
+    const onImported = vi.fn();
+    const sync = new BankSync({ pool, secrets, budget: new BudgetStore(pool), balances: new AccountStore(pool), logger, onImported,
+      plaid: { exchangePublicToken: async () => ({ accessToken: 'a', itemId: 'item-t-told' }), accounts: async () => [], sync: async () => page({ added: [tx('told-1', 4)] }) } as unknown as PlaidClient });
+    const { link } = await sync.connect('public-sandbox-abc', 'T-Told');
+    expect(onImported).toHaveBeenCalledOnce();
+    await sync.syncOne(link.id);
+    expect(onImported).toHaveBeenCalledOnce();
+  });
+
   it('stores the token in the vault only, imports settled rows once, and keeps two identical purchases apart', async () => {
     const sync = make({
       exchangePublicToken: async () => ({ accessToken: 'access-sandbox-xyz', itemId: 'item-t-1' }),

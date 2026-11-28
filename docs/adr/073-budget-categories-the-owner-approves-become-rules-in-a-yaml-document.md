@@ -28,3 +28,16 @@ The budget already stored one YAML rules document that nothing applied.
   transactions to change it.
 - Curia rewrites the document when it adds a rule, so comments in it are not kept. It holds up to 256 KB.
 - Transfers between the owner's own accounts have no category type and are left to the owner.
+
+## Amendment (2026-11-28): the model step
+
+- **A tool-less call** (`src/budget/categoriser.ts`, through `InfraLlm`, fast tier) is asked about what no rule
+  matches: once per merchant and direction, 40 to a call. It runs after a bank sync or file import that added
+  something, once at startup for what is waiting, and from the "Categorize with AI" button.
+- **What leaves Curia:** payee, description, amount and date, with category names and types. No account, label or
+  balance. Calls are metered and kept in the AI call archive like any other.
+- **An answer is only a guess.** It is accepted when it names an open category that fits the direction of the money
+  with confidence of 0.6 or more, never over a rule's or the owner's choice, and it counts toward spending until changed.
+- A transaction the model could not answer is not asked about again unless the owner presses the button.
+- **Cost:** each run spends model credit. A background run asks about at most 1000 merchants, the button 200.
+

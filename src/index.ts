@@ -279,6 +279,7 @@ import { BudgetStore } from './budget/budget-store.js';
 import { AccountStore } from './budget/accounts-store.js';
 import { BooksRunner } from './books/books-runner.js';
 import { BankSync, BankSyncRunner } from './budget/bank-sync.js';
+import { BudgetCategoriser } from './budget/categoriser.js';
 import { PlaidClient, plaidCredentialsFrom } from './budget/plaid-client.js';
 import { booksServiceFromEnv } from './books/books-service-client.js';
 import { PipelineStateStore } from './books/pipeline-state-store.js';
@@ -3339,9 +3340,14 @@ async function main(): Promise<void> {
 
   // Bank feeds for the personal budget (Plaid). Idle until plaid_client_id and plaid_secret are in the vault.
   const plaidClient = new PlaidClient({ credentials: () => plaidCredentialsFrom(secretsService) });
-  const bankSync = new BankSync({ pool, plaid: plaidClient, secrets: secretsService, budget: new BudgetStore(pool), balances: new AccountStore(pool), logger });
+  // Suggests categories for what no rule matches (ADR-073): a tool-less model call whose answers the owner approves.
+  const budgetCategoriser = new BudgetCategoriser({ pool, llm: infraLlmService.scoped({ toolName: 'budget-categoriser' }), logger });
+  const bankSync = new BankSync({ pool, plaid: plaidClient, secrets: secretsService, budget: new BudgetStore(pool), balances: new AccountStore(pool), logger,
+    onImported: () => budgetCategoriser.request() });
   const bankSyncRunner = new BankSyncRunner(bankSync, plaidClient, logger);
   bankSyncRunner.start();
+  // Once at startup, for transactions already waiting; afterwards each import asks.
+  budgetCategoriser.request();
 
   // Reaction → approval mapper (#1479): channel-agnostic inbound.reaction handling.
   // Registered after ExecutionLayer so approve can re-invoke the blocked skill.
@@ -3585,6 +3591,7 @@ async function main(): Promise<void> {
     booksMonitor,
     booksRunner,
     budgetBanks: { sync: bankSync, plaid: plaidClient },
+    budgetCategoriser,
     secretCaptureService,
     setupRequiredAtBoot,
     bootStartedAt,

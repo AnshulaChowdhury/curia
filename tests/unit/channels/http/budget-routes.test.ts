@@ -10,14 +10,14 @@ const SECRET = 'a-long-bootstrap-secret-for-tests-0123456789';
 const auth = { 'x-web-bootstrap-secret': SECRET };
 const ID = '11111111-1111-4111-8111-111111111111';
 
-async function app(over: Record<string, unknown> = {}, projector?: { through: (last: string) => Promise<unknown> }) {
+async function app(over: Record<string, unknown> = {}, projector?: { through: (last: string) => Promise<unknown> }, categoriser?: { request: () => void; suggest: () => Promise<unknown> }) {
   const store = {
     listCategories: vi.fn(async () => []), createCategory: vi.fn(async () => ({ id: ID })), updateCategory: vi.fn(async () => ({ id: ID })),
     deleteCategory: vi.fn(async () => undefined), setMonthAmount: vi.fn(async () => undefined), setMonthAmounts: vi.fn(async () => undefined), planAll: vi.fn(async () => ({ months: ['2031-03', '2031-04'], categories: [], truncated: false })), plan: vi.fn(async (from: string, months?: number) => ({ from, months })), archiveCategory: vi.fn(async () => ({ id: ID })), trend: vi.fn(async (asOf: string) => ({ asOf })), summary: vi.fn(async (month: string) => ({ month })), listTransactions: vi.fn(async () => []),
     categorise: vi.fn(async () => 1), approve: vi.fn(async () => ({ updated: 1, alsoChanged: 2, notRemembered: 0 })), getRules: vi.fn(async () => ({ yaml: '', updatedAt: null })), putRules: vi.fn(async () => ({ updatedAt: 'x' })), addTransactions: vi.fn(async (items: unknown[]) => ({ added: items.length, duplicates: 0 })), ...over,
   };
   const a = Fastify();
-  await a.register(budgetRoutes, { logger, store: store as never, projector: projector as never, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore });
+  await a.register(budgetRoutes, { logger, store: store as never, projector: projector as never, categoriser: categoriser as never, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore });
   return { a, store };
 }
 
@@ -28,7 +28,7 @@ describe('/api/budget', () => {
       ['GET', '/api/budget/categories'], ['POST', '/api/budget/categories'], ['PATCH', `/api/budget/categories/${ID}`],
       ['DELETE', `/api/budget/categories/${ID}`], ['POST', `/api/budget/categories/${ID}/archive`], ['GET', '/api/budget/summary'], ['GET', '/api/budget/trend'], ['GET', '/api/budget/transactions'],
       ['PATCH', `/api/budget/transactions/${ID}`], ['POST', '/api/budget/transactions/bulk-categorise'],
-      ['POST', '/api/budget/transactions/approve'], ['GET', '/api/budget/rules'], ['PUT', '/api/budget/rules'], ['POST', '/api/budget/imports'],
+      ['POST', '/api/budget/transactions/approve'], ['POST', '/api/budget/transactions/suggest'], ['GET', '/api/budget/rules'], ['PUT', '/api/budget/rules'], ['POST', '/api/budget/imports'],
       ['GET', '/api/budget/plan'], ['GET', '/api/budget/plan?all=1'], ['PUT', `/api/budget/categories/${ID}/months/2031-03`], ['PUT', `/api/budget/categories/${ID}/months`],
     ] as const) {
       expect((await a.inject({ method, url, payload: {} })).statusCode, `${method} ${url}`).toBe(401);
@@ -146,6 +146,24 @@ describe('/api/budget', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ ok: true, format: 'tangerine-csv', added: 1, duplicates: 0, skipped: 0 });
     expect(store.addTransactions).toHaveBeenCalledOnce();
+  });
+
+  it('asks for suggestions when told to, and after an import that added something', async () => {
+    const categoriser = { request: vi.fn(), suggest: vi.fn(async () => ({ asked: 2, suggested: 1, failed: false, remaining: 0 })) };
+    const { a } = await app({}, undefined, categoriser);
+    const url = '/api/budget/transactions/suggest';
+    expect((await a.inject({ method: 'POST', url, headers: auth })).json()).toEqual({ ok: true, asked: 2, suggested: 1, failed: false, remaining: 0 });
+
+    const upload = { method: 'POST' as const, url: '/api/budget/imports?name=t.csv&account=Tangerine', headers: { ...auth, 'content-type': 'application/octet-stream' },
+      payload: Buffer.from('Transaction date,Transaction,Name,Memo,Amount\n3/9/2031,D,Invented Cafe,,-4.50\n') };
+    await a.inject(upload);
+    expect(categoriser.request).toHaveBeenCalledOnce();
+    const again = await app({ addTransactions: vi.fn(async () => ({ added: 0, duplicates: 1 })) }, undefined, categoriser);
+    await again.a.inject(upload);
+    expect(categoriser.request).toHaveBeenCalledOnce();
+
+    const without = await app();
+    expect((await without.a.inject({ method: 'POST', url, headers: auth })).statusCode).toBe(503);
   });
 
   it('rejects a file that is not a bank file, or has no account, without touching the store', async () => {

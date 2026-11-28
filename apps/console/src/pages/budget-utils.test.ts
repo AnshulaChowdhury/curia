@@ -96,16 +96,17 @@ describe('budget client', () => {
       '/api/budget/trend?asOf=2031-03-15',
     ]);
   });
-  it('loads the budgets with what needs a category that month', async () => {
+  it('loads the budgets', async () => {
     const seen: Seen[] = [];
     const client = fake(seen, path => reply(path, json({ links: [] })));
-    expect(await client.loadBudgets('2031-03', '2031-05')).toMatchObject({ state: 'ok', data: { month: '2031-03', categories: CATEGORIES, review: [] } });
-    expect(seen.map(s => s.path).sort()).toEqual([
-      '/api/budget/categories?archived=1',
-      '/api/budget/labels',
-      '/api/budget/plan?all=1&from=2031-05',
-      '/api/budget/transactions?month=2031-03&needsReview=true&limit=500',
-    ]);
+    expect(await client.loadBudgets('2031-05')).toMatchObject({ state: 'ok', data: { categories: CATEGORIES } });
+    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/labels', '/api/budget/plan?all=1&from=2031-05']);
+  });
+  it('loads what needs a category that month', async () => {
+    const seen: Seen[] = [];
+    const client = fake(seen, path => reply(path, json({ links: [] })));
+    expect(await client.loadReview('2031-03', false)).toMatchObject({ state: 'ok', data: { month: '2031-03', allMonths: false, categories: CATEGORIES, review: [] } });
+    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/transactions?month=2031-03&needsReview=true&limit=500']);
   });
   it('still loads when bank connections are not available', async () => {
     const client = fake([], path => reply(path, json({ error: 'nope' }, 404)));
