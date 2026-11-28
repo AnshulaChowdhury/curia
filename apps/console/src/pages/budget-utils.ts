@@ -48,6 +48,22 @@ export interface BudgetTxn {
   amountCents: number; // negative = money out
   categoryId: string | null;
   source: 'rule' | 'agent_guess' | 'you' | null; // null = not categorised yet
+  /** Whether to offer, by default, to remember the category chosen here for its merchant. */
+  remember?: boolean;
+}
+
+/** One category the owner approves, and whether to make it a rule. */
+export interface Approval { id: string; categoryId: string; remember: boolean }
+
+/** What an approval did beyond the transactions clicked. */
+export interface Approved { alsoChanged: number; notRemembered: number }
+
+export function approvalNotice({ alsoChanged, notRemembered }: Approved): string | null {
+  const parts = [
+    alsoChanged > 0 ? `Also categorised ${alsoChanged} other transaction${alsoChanged === 1 ? '' : 's'} by the same rule${alsoChanged === 1 ? '' : 's'}.` : '',
+    notRemembered > 0 ? `Saved, but ${notRemembered} could not be remembered as a rule. Check the Rules tab.` : '',
+  ].filter(Boolean);
+  return parts.join(' ') || null;
 }
 
 export type BudgetStatus = 'under' | 'near' | 'over';

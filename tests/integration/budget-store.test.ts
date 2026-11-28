@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import pg from 'pg';
 import { BudgetError, BudgetStore } from '../../src/budget/budget-store.js';
 import { LabelStore } from '../../src/budget/label-store.js';
+import { ProposalStore } from '../../src/budget/proposal-store.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
@@ -179,7 +180,8 @@ describeIf('budget store', () => {
     await store.putRules('rules:\n  - match: GROCER\n    category: Food\n');
     expect((await store.getRules()).yaml).toContain('GROCER');
     await expect(store.putRules('rules: [unclosed')).rejects.toBeInstanceOf(BudgetError);
-    await expect(store.putRules('x'.repeat(70 * 1024))).rejects.toBeInstanceOf(BudgetError);
+    await expect(store.putRules(`rules: []\n# ${'x'.repeat(260 * 1024)}`)).rejects.toThrow('larger than 256 KB');
+    await expect(store.putRules('rules:\n  - match: x\n')).rejects.toThrow('needs a "category"');
   });
 
   it('returns the whole budget: the first budgeted month through the last, the current month and any asked for', async () => {
@@ -270,6 +272,104 @@ describeIf('budget store', () => {
     expect((await stored()).get(old.id)).toBeNull();
     await labels.delete(mine.id);
     expect((await stored()).get(rent.id)).toBeNull();
+  });
+
+  // -- rules and approvals --------------------------------------------------------------------------------------
+  // Payees start "Zzrule" so these rules cannot touch rows other test files make.
+
+  const bought = (payee: string, over: Record<string, unknown> = {}) => txn({ payee, description: '', ...over });
+  /** payee → [category name, source] */
+  const sorted = async () => {
+    const names = new Map((await store.listCategories({ includeArchived: true })).map(c => [c.id, c.name]));
+    const rows = await store.listTransactions({ month: '2031-03', limit: 500 });
+    return Object.fromEntries(rows.filter(r => r.payee.startsWith('Zzrule')).map(r => [`${r.payee}${r.amountCents > 0 ? ' +' : ''}`, [r.categoryId ? names.get(r.categoryId) : null, r.source]]));
+  };
+  const idOf = async (payee: string) => (await store.listTransactions({ month: '2031-03', limit: 500 })).find(r => r.payee === payee)!.id;
+
+  it('categorises new transactions by the rules as they arrive', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.putRules('rules:\n  - match: { payee: zzrule grocer, direction: out }\n    category: t-food\n  - match: zzrule nowhere\n    category: T-Missing\n');
+    await store.addTransactions([bought('Zzrule Grocer 0001'), bought('Zzrule Grocer 0002', { amountCents: 900 }), bought('Zzrule Nowhere'), bought('Zzrule Other')]);
+    expect(await sorted()).toEqual({
+      'Zzrule Grocer 0001': ['T-Food', 'rule'], 'Zzrule Grocer 0002 +': [null, null], 'Zzrule Nowhere': [null, null], 'Zzrule Other': [null, null],
+    });
+  });
+
+  it('remembers an approved category for the merchant, and never changes one the owner chose', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const fun = await store.createCategory({ name: 'T-Fun' });
+    await store.addTransactions([bought('Zzrule Cafe 1001'), bought('Zzrule Cafe 1002'), bought('Zzrule Cafe 1003'), bought('Zzrule Cafe 1004', { amountCents: 500 })]);
+    await store.categorise([await idOf('Zzrule Cafe 1003')], fun.id);
+
+    expect(await store.approve([{ id: await idOf('Zzrule Cafe 1001'), categoryId: food.id, remember: true }])).toEqual({ updated: 1, alsoChanged: 1, notRemembered: 0 });
+    expect(await sorted()).toEqual({
+      'Zzrule Cafe 1001': ['T-Food', 'you'], 'Zzrule Cafe 1002': ['T-Food', 'rule'], 'Zzrule Cafe 1003': ['T-Fun', 'you'], 'Zzrule Cafe 1004 +': [null, null],
+    });
+    expect((await store.getRules()).yaml).toContain('payee: zzrule cafe');
+    await store.addTransactions([bought('Zzrule Cafe 2001')]);
+    expect((await sorted())['Zzrule Cafe 2001']).toEqual(['T-Food', 'rule']);
+
+    // A newer choice replaces the rule, and what the old rule had categorised follows.
+    await store.approve([{ id: await idOf('Zzrule Cafe 1002'), categoryId: fun.id, remember: true }]);
+    expect(await sorted()).toMatchObject({ 'Zzrule Cafe 1001': ['T-Food', 'you'], 'Zzrule Cafe 2001': ['T-Fun', 'rule'] });
+    expect(((await store.getRules()).yaml.match(/payee: zzrule cafe/g) ?? []).length).toBe(1);
+  });
+
+  it('approves without remembering when asked, and says when a choice cannot become a rule', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    await store.addTransactions([bought('Zzrule Once'), bought('Zzrule Once', { date: '2031-03-11' }), bought('', { description: '998877', amountCents: -1 })]);
+    const rows = await store.listTransactions({ month: '2031-03', limit: 500 });
+    const once = rows.find(r => r.payee === 'Zzrule Once')!;
+    const number = rows.find(r => r.description === '998877')!;
+    expect([once.remember, number.remember]).toEqual([true, false]);
+    expect(await store.approve([{ id: once.id, categoryId: food.id, remember: false }, { id: number.id, categoryId: food.id, remember: true }]))
+      .toEqual({ updated: 2, alsoChanged: 0, notRemembered: 1 });
+    expect((await store.getRules()).yaml).toBe('');
+  });
+
+  it('approves all of a batch or none of it', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const old = await store.createCategory({ name: 'T-Old' });
+    await store.archiveCategory(old.id);
+    await store.addTransactions([bought('Zzrule Batch')]);
+    const id = await idOf('Zzrule Batch');
+    for (const bad of [{ id, categoryId: old.id }, { id: '11111111-1111-4111-8111-111111111111', categoryId: food.id }]) {
+      await expect(store.approve([{ id, categoryId: food.id, remember: true }, { ...bad, remember: true }])).rejects.toMatchObject({ kind: 'not_found' });
+    }
+    expect(await sorted()).toEqual({ 'Zzrule Batch': [null, null] });
+    expect((await store.getRules()).yaml).toBe('');
+    await expect(store.approve([])).rejects.toMatchObject({ kind: 'invalid' });
+  });
+
+  it('keeps rule-made categories in line with edited rules, leaving those of an archived category', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.createCategory({ name: 'T-Fun' });
+    await store.addTransactions([bought('Zzrule Shop'), bought('Zzrule Club')]);
+    const rules = (shop: string) => `rules:\n  - match: { payee: zzrule shop }\n    category: ${shop}\n  - match: { payee: zzrule club }\n    category: T-Fun\n`;
+    expect((await store.putRules(rules('T-Food'))).changed).toBe(2);                   // applied to what was already there
+    expect((await store.putRules(rules('T-Fun'))).changed).toBe(1);
+    expect((await sorted())['Zzrule Shop']).toEqual(['T-Fun', 'rule']);
+    const fun = (await store.listCategories()).find(c => c.name === 'T-Fun')!;
+    await store.archiveCategory(fun.id);
+    expect((await store.putRules(rules('T-Fun'))).changed).toBe(0);
+    expect((await sorted())['Zzrule Club']).toEqual(['T-Fun', 'rule']);
+    expect((await store.putRules('rules: []\n')).changed).toBe(2);                     // deleted rules: back to uncategorised
+    expect(await sorted()).toEqual({ 'Zzrule Shop': [null, null], 'Zzrule Club': [null, null] });
+  });
+
+  it('keeps rules following a category renamed by the owner or by an applied proposal', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    await store.putRules('rules:\n  - match: zzrule grocer\n    category: T-Food\n');
+    await store.updateCategory(food.id, { name: 'T-Groceries' });
+    expect((await store.getRules()).yaml).toContain('category: T-Groceries');
+
+    const proposals = new ProposalStore(pool);
+    const proposal = await proposals.propose('t-rules-conversation', [{ name: 'T-Provisions', renameFrom: 'T-Groceries' }]);
+    await proposals.apply(proposal.id, 't-rules-conversation');
+    expect((await store.getRules()).yaml).toContain('category: T-Provisions');
+    await store.addTransactions([bought('Zzrule Grocer')]);
+    expect((await sorted())['Zzrule Grocer']).toEqual(['T-Provisions', 'rule']);
+    await pool.query(`DELETE FROM budget_proposals WHERE conversation_id = 't-rules-conversation'`);
   });
 });
 

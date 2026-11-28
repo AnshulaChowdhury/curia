@@ -31,6 +31,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Budget rules** — approved categories become YAML rules, applied automatically; Rules tab.
 - **Budget labels** — tag accounts and categories; filter the budget grid by label.
 - **Budget grid** — all months, pinned headings, type changes, net worth and copy-forward.
 - **History** — Settings now shows every agent action with its inputs and outputs.

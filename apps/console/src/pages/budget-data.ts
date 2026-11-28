@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
+import type { AccountType, Approval, Approved, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -15,12 +15,14 @@ export type BudgetLoad<T> =
 
 export interface ReconcileData {
   month: string;
+  /** True when `review` covers every month, not only `month`. */
+  allMonths: boolean;
   categories: BudgetCategory[];
   /** The owner's labels; empty when they could not be read, which costs only the pickers and the filter. */
   labels: BudgetLabel[];
   /** The whole budget, month by month, whichever month is being reconciled. */
   plan: FullPlan;
-  /** This month's transactions with no category, or a guess the owner has not confirmed. */
+  /** Transactions with no category, or a guess the owner has not confirmed. */
   review: BudgetTxn[];
 }
 
@@ -100,14 +102,14 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
      * The whole budget, and what still needs a category in `month`. The grid always includes the `current` month and
      * runs on to `through` when later months have been asked for.
      */
-    loadBudgets: (month: string, current = currentMonth(), through: string | null = null) => load<ReconcileData>(async () => {
+    loadBudgets: (month: string, current = currentMonth(), through: string | null = null, allMonths = false) => load<ReconcileData>(async () => {
       const [cats, plan, review, owned] = await Promise.all([
         categories(),
         call<FullPlan>(`/api/budget/plan?all=1&from=${encodeURIComponent(current)}${through ? `&through=${encodeURIComponent(through)}` : ''}`),
-        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?month=${encodeURIComponent(month)}&needsReview=true&limit=500`),
+        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?${allMonths ? '' : `month=${encodeURIComponent(month)}&`}needsReview=true&limit=500`),
         labels().catch(err => { console.error('budget labels failed to load', err); return []; }),
       ]);
-      return { month, categories: cats, plan, review: review.transactions, labels: owned };
+      return { month, allMonths, categories: cats, plan, review: review.transactions, labels: owned };
     }),
     /** Everything the dashboard shows: the chosen month, plus net worth, history and bank health as of today. */
     loadDashboard: (month: string, asOf: string) => load<DashboardData>(async () => {
@@ -154,6 +156,9 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
     async deleteCategory(id: string): Promise<void> {
       await call(`/api/budget/categories/${encodeURIComponent(id)}`, 'DELETE');
     },
+    approve: (items: Approval[]) => call<Approved>('/api/budget/transactions/approve', 'POST', { items }),
+    loadRules: () => load<{ yaml: string }>(() => call<{ yaml: string }>('/api/budget/rules')),
+    saveRules: (yaml: string) => call<{ changed: number }>('/api/budget/rules', 'PUT', { yaml }),
     async categorise(transactionId: string, categoryId: string | null): Promise<void> {
       await call(`/api/budget/transactions/${encodeURIComponent(transactionId)}`, 'PATCH', { categoryId });
     },
