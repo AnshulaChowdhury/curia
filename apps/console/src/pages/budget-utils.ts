@@ -9,7 +9,7 @@ export const KIND_LABEL: Record<CategoryKind, string> = { income: 'Income', expe
 
 export interface BudgetPlan {
   months: string[];
-  categories: Array<{ categoryId: string; name: string; kind: CategoryKind; amounts: Array<{ cents: number | null; own: boolean }> }>;
+  categories: Array<{ categoryId: string; name: string; kind: CategoryKind; labelId?: string | null; amounts: Array<{ cents: number | null; own: boolean }> }>;
 }
 
 /** The whole budget as the Budgets page shows it, with net worth by month if it holds. */
@@ -30,7 +30,14 @@ export interface BudgetCategory {
   /** Archived: keeps its transactions, takes no new ones. */
   archived: boolean;
   transactionCount: number;
+  labelId?: string | null;
 }
+
+/** A label the owner made, and how much carries it. */
+export interface BudgetLabel { id: string; name: string; accounts: number; categories: number }
+
+/** One account for labelling: a hand-kept one has an `id`; bank and file-imported ones are known by `name`. */
+export interface LabelledAccount { source: 'bank' | 'file' | 'manual'; id: string | null; name: string; labelId: string | null }
 
 export interface BudgetTxn {
   id: string;
@@ -170,6 +177,7 @@ export interface BudgetAccount {
   currency: string;
   balanceCents: number | null;
   asOf: string;
+  labelId?: string | null;
 }
 
 export interface NetWorth {

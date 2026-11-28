@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import pg from 'pg';
 import { BudgetError, BudgetStore } from '../../src/budget/budget-store.js';
+import { LabelStore } from '../../src/budget/label-store.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
@@ -21,6 +22,7 @@ describeIf('budget store', () => {
     await pool.query(`DELETE FROM budget_transactions WHERE (txn_date >= '2029-01-01' AND txn_date < '2030-01-01') OR (txn_date >= '2031-01-01' AND txn_date < '2032-01-01')`);
     await pool.query(`DELETE FROM budget_categories WHERE name LIKE 'T-%'`);   // after their transactions: the key restricts
     await pool.query(`DELETE FROM budget_rules`);
+    await pool.query(`DELETE FROM budget_labels WHERE name ILIKE 'T-S%'`);
   };
   beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL });
@@ -224,6 +226,50 @@ describeIf('budget store', () => {
     expect(await cents()).toEqual([null, null, null, 90000]);
     await store.archiveCategory(rent.id);
     await expect(store.setMonthAmounts(rent.id, ['2031-03'], 5)).rejects.toMatchObject({ kind: 'not_found' });
+  });
+
+  it('makes, renames and deletes labels, one name each whatever the case', async () => {
+    const labels = new LabelStore(pool);
+    const joint = await labels.create('  T-S   Joint ');
+    expect(joint).toMatchObject({ name: 'T-S Joint', accounts: 0, categories: 0 });
+    await expect(labels.create('t-s joint')).rejects.toMatchObject({ kind: 'conflict' });
+    await expect(labels.create('   ')).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(labels.create('x'.repeat(41))).rejects.toMatchObject({ kind: 'invalid' });
+    const other = await labels.create('T-S Other');
+    await expect(labels.rename(other.id, 'T-S JOINT')).rejects.toMatchObject({ kind: 'conflict' });
+    expect(await labels.rename(other.id, 'T-S Mine')).toMatchObject({ id: other.id, name: 'T-S Mine' });
+    expect((await labels.list()).filter(l => l.name.startsWith('T-S')).map(l => l.name)).toEqual(['T-S Joint', 'T-S Mine']);
+    await labels.delete(other.id);
+    await expect(labels.delete(other.id)).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(labels.rename(other.id, 'T-S Gone')).rejects.toMatchObject({ kind: 'not_found' });
+  });
+
+  it('puts one label on a category, archived or not, carries it in the plan, and drops it with the label', async () => {
+    const labels = new LabelStore(pool);
+    const joint = await labels.create('T-S Joint');
+    const mine = await labels.create('T-S Mine');
+    const rent = await store.createCategory({ name: 'T-Rent' });
+    const old = await store.createCategory({ name: 'T-Old' });
+    await store.archiveCategory(old.id);
+    expect(rent.labelId).toBeNull();
+
+    await labels.setCategoryLabel(rent.id, joint.id);
+    await labels.setCategoryLabel(rent.id, mine.id);                 // replaces: one at most
+    await labels.setCategoryLabel(old.id, mine.id);                  // an archived category's past spending is still reported
+    const stored = async () => new Map((await store.listCategories({ includeArchived: true })).map(c => [c.id, c.labelId]));
+    expect([(await stored()).get(rent.id), (await stored()).get(old.id)]).toEqual([mine.id, mine.id]);
+    expect((await store.plan('2031-03', 1)).categories.find(c => c.categoryId === rent.id)!.labelId).toBe(mine.id);
+    expect((await store.updateCategory(rent.id, { name: 'T-Rent2' })).labelId).toBe(mine.id);
+    expect((await labels.list()).find(l => l.id === mine.id)).toMatchObject({ categories: 2, accounts: 0 });
+
+    await expect(labels.setCategoryLabel(rent.id, '11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(labels.setCategoryLabel(rent.id, 'joint')).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(labels.setCategoryLabel(rent.id, undefined)).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(labels.setCategoryLabel('11111111-1111-4111-8111-111111111111', mine.id)).rejects.toMatchObject({ kind: 'not_found' });
+    await labels.setCategoryLabel(old.id, null);
+    expect((await stored()).get(old.id)).toBeNull();
+    await labels.delete(mine.id);
+    expect((await stored()).get(rent.id)).toBeNull();
   });
 });
 

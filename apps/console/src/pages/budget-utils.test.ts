@@ -102,6 +102,7 @@ describe('budget client', () => {
     expect(await client.loadBudgets('2031-03', '2031-05')).toMatchObject({ state: 'ok', data: { month: '2031-03', categories: CATEGORIES, review: [] } });
     expect(seen.map(s => s.path).sort()).toEqual([
       '/api/budget/categories?archived=1',
+      '/api/budget/labels',
       '/api/budget/plan?all=1&from=2031-05',
       '/api/budget/transactions?month=2031-03&needsReview=true&limit=500',
     ]);

@@ -4,6 +4,7 @@ import pg from 'pg';
 import { BankSync } from '../../src/budget/bank-sync.js';
 import { BudgetStore } from '../../src/budget/budget-store.js';
 import { AccountStore } from '../../src/budget/accounts-store.js';
+import { LabelStore } from '../../src/budget/label-store.js';
 import { PlaidError, type PlaidAccount, type PlaidClient, type SyncPage } from '../../src/budget/plaid-client.js';
 import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
@@ -25,6 +26,8 @@ describeIf('bank sync', () => {
     await pool.query(`DELETE FROM budget_transactions WHERE txn_date >= '2032-01-01'`);
     await pool.query(`DELETE FROM budget_bank_links WHERE institution LIKE 'T-%'`);
     await pool.query(`DELETE FROM budget_bank_account_history WHERE institution LIKE 'T-%'`);
+    await pool.query(`DELETE FROM budget_labels WHERE name LIKE 'T-B%'`);
+    await pool.query(`DELETE FROM budget_accounts WHERE link_id IS NULL AND name LIKE 'T-B%'`);
     vault.clear();
   };
   beforeAll(async () => { pool = new Pool({ connectionString: DATABASE_URL }); await requireCuriaTestDatabase(pool); });
@@ -264,4 +267,89 @@ describeIf('bank sync', () => {
     expect(await stored()).toHaveLength(1);
     await expect(sync.reconnectToken('11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ code: 'NO_TOKEN' });
   });
+
+  // -- labels on accounts ---------------------------------------------------------------------------------------
+
+  const labelStore = () => new LabelStore(pool);
+  const listed = async (prefix: string) => (await labelStore().accounts()).filter(a => a.name.startsWith(prefix));
+  const balanceLabels = async (institution: string) =>
+    (await new AccountStore(pool).summary()).accounts.filter(a => a.institution === institution).map(a => a.labelId);
+
+  it('lists bank, file-imported and hand-kept accounts once each, and labels them', async () => {
+    const labels = labelStore();
+    const joint = await labels.create('T-B Joint');
+    const mine = await labels.create('T-B Mine');
+    const { sync } = banks({ first });
+    await sync.connect('first', 'T-List');
+    await new BudgetStore(pool).addTransactions([{ account: 'T-List file', date: '2032-03-02', payee: 'INVENTED', description: '', amountCents: -1 }]);
+    const house = await new AccountStore(pool).createManual({ name: 'T-B House', type: 'property', balanceCents: 5 });
+
+    expect(await listed('T-List')).toEqual([
+      { source: 'file', id: null, name: 'T-List file', labelId: null },
+      { source: 'bank', id: null, name: 'T-List Joint ••1111', labelId: null },
+    ]);
+    await labels.setAccountLabel('T-List Joint ••1111', joint.id);
+    await labels.setAccountLabel('T-List file', joint.id);
+    await labels.setAccountLabel('T-List file', mine.id);                 // replaces: one at most
+    await labels.setEntryLabel(house.id, mine.id);
+
+    expect((await listed('T-List')).map(a => a.labelId)).toEqual([mine.id, joint.id]);
+    expect(await listed('T-B House')).toEqual([{ source: 'manual', id: house.id, name: 'T-B House', labelId: mine.id }]);
+    expect(await balanceLabels('T-List')).toEqual([joint.id]);           // the bank balance takes its account's label
+    expect((await new AccountStore(pool).summary()).accounts.find(a => a.id === house.id)!.labelId).toBe(mine.id);
+    expect((await labels.list()).find(l => l.id === mine.id)).toMatchObject({ accounts: 2, categories: 0 });
+
+    await expect(labels.setAccountLabel('T-List nobody', joint.id)).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(labels.setAccountLabel('T-List file', '11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ kind: 'not_found' });
+    const bankRow = (await new AccountStore(pool).summary()).accounts.find(a => a.institution === 'T-List')!;
+    await expect(labels.setEntryLabel(bankRow.id, mine.id)).rejects.toMatchObject({ kind: 'not_found' });
+
+    await labels.setAccountLabel('T-List file', null);
+    await labels.delete(mine.id);
+    await labels.delete(joint.id);
+    expect((await listed('T-List')).map(a => a.labelId)).toEqual([null, null]);
+    expect(await balanceLabels('T-List')).toEqual([null]);
+    expect((await new AccountStore(pool).summary()).accounts.find(a => a.id === house.id)!.labelId).toBeNull();
+  });
+
+  it('keeps the name, and so the label, when the bank renames an account', async () => {
+    const login: Login = { item: 'item-t-ren', accounts: [acct('ren-1', 'Chequing', '5555')], added: [tx('n1', 1, { account_id: 'ren-1' })] };
+    const { sync } = banks({ login });
+    const { link } = await sync.connect('login', 'T-Ren');
+    const label = await labelStore().create('T-B Ren');
+    await labelStore().setAccountLabel('T-Ren Chequing ••5555', label.id);
+
+    login.accounts = [acct('ren-1', 'Everyday Account', '5555')];
+    login.added = [tx('n2', 2, { account_id: 'ren-1' })];
+    await sync.syncOne(link.id);
+
+    expect((await stored()).map(row => row.replace(/ -\d+$/, ''))).toEqual(Array(2).fill('2032-03-09 T-Ren Chequing ••5555'));
+    expect(await listed('T-Ren')).toEqual([{ source: 'bank', id: null, name: 'T-Ren Chequing ••5555', labelId: label.id }]);
+    expect(await balanceLabels('T-Ren')).toEqual([label.id]);
+  });
+
+  it('keeps the label while a bank is disconnected and when it is added again', async () => {
+    const before: Login = { item: 'item-t-keep1', accounts: [acct('keep-1', 'Chequing', '6666')], added: [tx('k1', 1, { account_id: 'keep-1' })] };
+    const after: Login = { item: 'item-t-keep2', accounts: [acct('keep-2', 'Renamed', '6666')], added: [] };
+    const { sync } = banks({ before, after });
+    const { link } = await sync.connect('before', 'T-Keep');
+    const label = await labelStore().create('T-B Keep');
+    await labelStore().setAccountLabel('T-Keep Chequing ••6666', label.id);
+
+    await sync.remove(link.id);
+    expect(await listed('T-Keep')).toEqual([{ source: 'bank', id: null, name: 'T-Keep Chequing ••6666', labelId: label.id }]);
+    await sync.connect('after', 'T-Keep');
+    expect(await listed('T-Keep')).toHaveLength(1);
+    expect(await balanceLabels('T-Keep')).toEqual([label.id]);
+  });
+
+  it('names a long account the same on its transactions as in its history', async () => {
+    // The 60th character of "T-Long <name> ..." is a space: what is cut there must not keep it.
+    const name = `${'x'.repeat(52)} tail`;
+    const login: Login = { item: 'item-t-long', accounts: [acct('long-1', name, '7777')], added: [tx('l1', 1, { account_id: 'long-1' })] };
+    const { sync } = banks({ login });
+    await sync.connect('login', 'T-Long');
+    expect(await listed('T-Long')).toEqual([{ source: 'bank', id: null, name: `T-Long ${'x'.repeat(52)}`, labelId: null }]);
+  });
 });
+

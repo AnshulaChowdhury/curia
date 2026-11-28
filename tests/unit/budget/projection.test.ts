@@ -8,7 +8,7 @@ import type { ProposedRow } from '../../../src/budget/proposal-store.js';
 const account = (side: 'asset' | 'debt', balanceCents: number | null, currency = 'CAD') => ({ side, balanceCents, currency }) as BudgetAccount;
 const worth = netWorth([account('asset', 1_000_000), account('debt', 400_000), account('asset', 5, 'USD')]);
 const cat = (categoryId: string, kind: 'expense' | 'income' | 'savings', amounts: Array<number | null>) =>
-  ({ categoryId, name: categoryId, kind, amounts: amounts.map(cents => ({ cents, own: false })) });
+  ({ categoryId, name: categoryId, kind, labelId: null, amounts: amounts.map(cents => ({ cents, own: false })) });
 const plan: BudgetPlan = { months: ['2031-04', '2031-05'], categories: [cat('pay', 'income', [500_000, 500_000]), cat('rent', 'expense', [200_000, null]), cat('save', 'savings', [100_000, 100_000])] };
 const row = (over: Partial<ProposedRow>): ProposedRow => ({ action: 'update', name: 'x', kind: 'expense', categoryId: null, amounts: [], ...over });
 

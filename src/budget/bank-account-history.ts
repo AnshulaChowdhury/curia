@@ -12,8 +12,8 @@ export interface AccountIdentity { institution: string; mask: string | null; kin
 
 export interface KnownAccount extends AccountIdentity {
   externalId: string;
+  /** The account's name on its transactions. Fixed once recorded, so what is keyed to it stays attached. */
   label: string;
-  labelPinned: boolean;
   blocked: boolean;
   /** YYYY-MM-DD. Set on a re-added account: nothing dated earlier is imported. */
   importAfter: string | null;
@@ -31,18 +31,19 @@ export function sameAccount(a: AccountIdentity, b: AccountIdentity): boolean {
 }
 
 export function accountLabelFor(institution: string, a: PlaidAccount): string {
-  return `${institution} ${a.name}${a.mask ? ` ••${a.mask}` : ''}`.slice(0, 60);
+  // Trimmed after the cut, as a transaction's account is: the two must be the same string.
+  return `${institution} ${a.name}${a.mask ? ` ••${a.mask}` : ''}`.slice(0, 60).trim();
 }
 
 interface Row {
   external_id: string; institution: string; mask: string | null; kind: string; subtype: string | null; label: string;
-  label_pinned: boolean; blocked: boolean; import_after: string | null; seen_that_day: number[];
+  blocked: boolean; import_after: string | null; seen_that_day: number[];
 }
-const COLUMNS = `external_id, institution, mask, kind, subtype, label, label_pinned, blocked,
+const COLUMNS = `external_id, institution, mask, kind, subtype, label, blocked,
   to_char(import_after, 'YYYY-MM-DD') AS import_after, seen_that_day`;
 const toKnown = (r: Row): KnownAccount => ({
   externalId: r.external_id, institution: r.institution, mask: r.mask, kind: r.kind, subtype: r.subtype, label: r.label,
-  labelPinned: r.label_pinned, blocked: r.blocked, importAfter: r.import_after, seenThatDay: r.seen_that_day,
+  blocked: r.blocked, importAfter: r.import_after, seenThatDay: r.seen_that_day,
 });
 
 export class BankAccountHistory {
@@ -62,13 +63,14 @@ export class BankAccountHistory {
 
   /**
    * Records an account this connection has not reported before. It is blocked if another connection already imports it.
-   * `alreadyImported` is for an account this connection was importing before its history was kept: never blocked.
+   * `importedAs` is the name this connection was already importing it under before its history was kept: it keeps that
+   * name and is never blocked.
    */
-  async register(linkId: string, institution: string, account: PlaidAccount, alreadyImported = false): Promise<KnownAccount> {
+  async register(linkId: string, institution: string, account: PlaidAccount, importedAs?: string): Promise<KnownAccount> {
     const identity = identityOf(institution, account);
+    const alreadyImported = importedAs !== undefined;
     const blocked = !alreadyImported && (await this.connected(linkId)).some(k => sameAccount(k, identity));
-    let label = accountLabelFor(institution, account);
-    let labelPinned = false;
+    let label = importedAs?.trim() || accountLabelFor(institution, account);
     let importAfter: string | null = null;
     let seenThatDay: number[] = [];
 
@@ -78,7 +80,6 @@ export class BankAccountHistory {
       const earlier = rows.map(toKnown).filter(k => sameAccount(k, identity));
       if (earlier.length > 0) {
         label = earlier[0]!.label;
-        labelPinned = true;
         const stored = await this.pool.query<{ day: string; amounts: number[] }>(
           `SELECT to_char(txn_date, 'YYYY-MM-DD') AS day, array_agg(amount_cents) AS amounts FROM budget_transactions
            WHERE account = $1 GROUP BY txn_date ORDER BY txn_date DESC LIMIT 1`, [label]);
@@ -91,17 +92,17 @@ export class BankAccountHistory {
 
     await this.pool.query(
       `INSERT INTO budget_bank_account_history
-         (external_id, link_id, institution, mask, kind, subtype, label, label_pinned, blocked, import_after, seen_that_day)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         (external_id, link_id, institution, mask, kind, subtype, label, blocked, import_after, seen_that_day)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT (external_id) DO UPDATE SET link_id = EXCLUDED.link_id, blocked = EXCLUDED.blocked`,
-      [account.account_id, linkId, institution.slice(0, 120), identity.mask, identity.kind, identity.subtype, label, labelPinned, blocked, importAfter, seenThatDay]);
-    return { ...identity, externalId: account.account_id, label, labelPinned, blocked, importAfter, seenThatDay };
+      [account.account_id, linkId, institution.slice(0, 120), identity.mask, identity.kind, identity.subtype, label, blocked, importAfter, seenThatDay]);
+    return { ...identity, externalId: account.account_id, label, blocked, importAfter, seenThatDay };
   }
 
-  /** Saves what a sync learnt: the account's current name and which amounts on the cut-off day are still to be skipped. */
+  /** Saves what a sync learnt: the account's subtype and which amounts on the cut-off day are still to be skipped. */
   async save(account: KnownAccount): Promise<void> {
-    await this.pool.query('UPDATE budget_bank_account_history SET label = $2, subtype = $3, seen_that_day = $4 WHERE external_id = $1',
-      [account.externalId, account.label, account.subtype, account.seenThatDay]);
+    await this.pool.query('UPDATE budget_bank_account_history SET subtype = $2, seen_that_day = $3 WHERE external_id = $1',
+      [account.externalId, account.subtype, account.seenThatDay]);
   }
 
   /** Before a connection is removed: accounts it never imported are forgotten; the others are kept for next time. */

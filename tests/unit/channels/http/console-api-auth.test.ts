@@ -9,6 +9,7 @@ import { budgetRoutes } from '../../../../src/channels/http/routes/budget.js';
 import { budgetBanksRoutes } from '../../../../src/channels/http/routes/budget-banks.js';
 import { budgetAccountsRoutes } from '../../../../src/channels/http/routes/budget-accounts.js';
 import { budgetSheetsRoutes } from '../../../../src/channels/http/routes/budget-sheets.js';
+import { budgetLabelsRoutes } from '../../../../src/channels/http/routes/budget-labels.js';
 import type { Logger } from '../../../../src/logger.js';
 import type { SessionStore } from '../../../../src/channels/http/session-auth.js';
 
@@ -38,9 +39,10 @@ describe('console API authentication', () => {
     await app.register(budgetBanksRoutes, { ...shared, sync: {} as never, plaid: {} as never });
     await app.register(budgetAccountsRoutes, { ...shared, accounts: {} as never });
     await app.register(budgetSheetsRoutes, { ...shared, sheets: {} as never });
+    await app.register(budgetLabelsRoutes, { ...shared, labels: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(31);
+    expect(routes.length).toBeGreaterThanOrEqual(39);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

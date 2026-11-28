@@ -3,7 +3,7 @@ import { netWorth, typeForPlaid, type BudgetAccount } from '../../../src/budget/
 
 const account = (over: Partial<BudgetAccount>): BudgetAccount => ({
   id: 'x', source: 'manual', institution: '', name: 'Invented', mask: null, type: 'cash', side: 'asset',
-  currency: 'CAD', balanceCents: 0, asOf: '2031-01-01T00:00:00.000Z', ...over,
+  currency: 'CAD', balanceCents: 0, asOf: '2031-01-01T00:00:00.000Z', labelId: null, ...over,
 });
 
 describe('typeForPlaid', () => {

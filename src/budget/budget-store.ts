@@ -20,6 +20,7 @@ export interface BudgetPlan {
     categoryId: string;
     name: string;
     kind: CategoryKind;
+    labelId: string | null;
     /** One per month, in order. `own` is true when the month has its own amount rather than the usual one. */
     amounts: Array<{ cents: number | null; own: boolean }>;
   }>;
@@ -46,6 +47,8 @@ export interface BudgetCategory {
   /** Archived: its transactions keep it, and nothing new can be put in it. */
   archived: boolean;
   transactionCount: number;
+  /** The owner's label on it, if any. */
+  labelId: string | null;
 }
 
 export interface BudgetTransaction {
@@ -161,7 +164,7 @@ export function stateFor(budgeted: number | null, spent: number): CategorySummar
   return budgeted > 0 && spent >= budgeted * NEAR_FRACTION ? 'near' : 'under';
 }
 
-interface CategoryRow { id: string; name: string; kind: CategoryKind; monthly_cents: number | null; rollover: boolean; sort_order: number; archived_at?: Date | null; transactions?: string }
+interface CategoryRow { id: string; name: string; kind: CategoryKind; monthly_cents: number | null; rollover: boolean; sort_order: number; archived_at?: Date | null; transactions?: string; label_id?: string | null }
 interface TxnRow {
   id: string; account: string; txn_date: string; payee: string; description: string; amount_cents: number;
   category_id: string | null; source: CategorisedBy | null; rule_id: string | null; confidence: string | null;
@@ -169,10 +172,10 @@ interface TxnRow {
 
 const toCategory = (r: CategoryRow): BudgetCategory => ({
   id: r.id, name: r.name, kind: r.kind, monthlyCents: r.monthly_cents, rollover: r.rollover, sortOrder: r.sort_order,
-  archived: r.archived_at != null, transactionCount: Number(r.transactions ?? 0),
+  archived: r.archived_at != null, transactionCount: Number(r.transactions ?? 0), labelId: r.label_id ?? null,
 });
 /** Every column toCategory reads, for a RETURNING clause on budget_categories. */
-const CATEGORY_COLUMNS = `id, name, kind, monthly_cents, rollover, sort_order, archived_at,
+const CATEGORY_COLUMNS = `id, name, kind, monthly_cents, rollover, sort_order, archived_at, label_id,
   (SELECT count(*) FROM budget_transactions t WHERE t.category_id = budget_categories.id)::text AS transactions`;
 
 /** The database trigger refusing a new assignment to an archived category, as the caller's error. */
@@ -374,7 +377,7 @@ export class BudgetStore {
     return {
       months,
       categories: categories.map(c => ({
-        categoryId: c.id, name: c.name, kind: c.kind,
+        categoryId: c.id, name: c.name, kind: c.kind, labelId: c.labelId,
         amounts: months.map(month => {
           const cents = set.get(`${c.id} ${month}`);
           return cents === undefined ? { cents: c.monthlyCents, own: false } : { cents, own: true };

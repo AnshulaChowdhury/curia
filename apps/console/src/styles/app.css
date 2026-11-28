@@ -4417,9 +4417,16 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-plan .bud-plan-input { width: 104px; text-align: right; }
 .bud-plan td { white-space: nowrap; }
 .bud-plan thead th.is-current { color: var(--app-primary); box-shadow: inset 0 -2px 0 var(--app-primary); }
-.bud-plan tbody th .chat-proposal-type { display: block; margin-top: 2px; font-weight: 400; }
+.bud-plan tbody th .chat-proposal-type { display: block; width: 150px; margin-top: 2px; font-weight: 400; }
+.bud-body .bud-labelfilter { height: auto; margin: 0; align-items: center; flex-wrap: wrap; }
+.bud-labels { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bud-labels li, .bud-labelnew { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bud-labels li > span:first-child { min-width: 140px; font-weight: 600; }
+.bud-labelnew .bud-input { flex: 0 1 260px; width: 260px; }
+.bud-table .bud-label-pick { width: 200px; min-width: 130px; max-width: 100%; }
 /* One height whether it is a hint or a button, so choosing an amount does not move the table under the pointer. */
-.bud-body .bud-fill { margin: 0; min-height: 32px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* Its height and the filter's grow when they wrap, unlike a form's button row, which these rows borrow. */
+.bud-body .bud-fill { height: auto; margin: 0; min-height: 34px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bud-plan-scroll { min-width: 0; max-height: 70vh; overflow: auto; scroll-padding: 32px 0 64px 210px; /* a box tabbed to is not left under the pinned names */ }
 /* Month headings, category names and net worth stay put while the amounts scroll under them. */
 .bud-plan thead th { position: sticky; top: 0; z-index: 2; background: var(--app-card); padding-right: 10px; }
@@ -4434,7 +4441,7 @@ table.records-table tbody tr.active td { background: transparent; }
 /* On a phone the pinned names give up width to the months. */
 @media (max-width: 600px) {
   .bud-plan tbody th, .bud-plan tfoot th { min-width: 110px; max-width: 130px; white-space: normal; }
-  .bud-plan .chat-proposal-type { max-width: 112px; }
+  .bud-plan tbody th .chat-proposal-type { width: 112px; }
   .bud-plan .bud-plan-input { width: 88px; }
   .bud-plan-scroll { scroll-padding-left: 140px; }
 }
