@@ -30,7 +30,7 @@ export function Tiles({ data }: { data: DashboardData }) {
         hint={known ? `${formatCents(totals.assetsCents)} owned` : 'Add balances'} />
       <Tile label="Cash" tone="aqua" href="#bud-networth" value={known ? formatCents(cashCents(netWorth)) : '—'} hint="In cash accounts" />
       <Tile label="Owed" tone="violet" href="#bud-networth" value={known ? formatCents(totals.debtsCents) : '—'} hint="Cards, loans and mortgages" />
-      <Tile label="To categorise" tone={waiting > 0 ? 'alert' : 'plain'} href={`/budget/budgets?month=${summary.month}`} value={String(waiting)} hint={formatMonth(summary.month)} />
+      <Tile label="To categorise" tone={waiting > 0 ? 'alert' : 'plain'} href={`/budget/categorize?month=${summary.month}`} value={String(waiting)} hint={formatMonth(summary.month)} />
     </div>
   );
 }

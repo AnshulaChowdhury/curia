@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MoneyCard } from '../components/MoneyCard.js';
 import { OverviewView } from './BudgetOverviewPage.js';
 import { ReconcileSection, ReviewList } from './ReconcilePanel.js';
-import { monthFromSearch, RetireActions } from './BudgetsPage.js';
+import { monthFromSearch } from './BudgetCategorizePage.js';
+import { RetireActions } from './BudgetsPage.js';
 import { ActionItems, SpendingPanel, StatusColumn, Tiles, CategoryBar } from './BudgetDashboard.js';
 import type { DashboardData } from './budget-data.js';
 import { NetWorthSummary, SideCard } from './NetWorthPanel.js';
@@ -127,7 +128,7 @@ describe('reconciliation', () => {
     expect(html).toContain('aria-label="Previous month"');
   });
   it('asks for a budget first when there is no category to choose', () => {
-    expect(section({ categories: [], review: [txn] })).toContain('Add a budget below');
+    expect(section({ categories: [], review: [txn] })).toContain('Add a category on the');
   });
   it('shows no rows while the chosen month loads', () => {
     expect(section(null)).toContain('Loading');

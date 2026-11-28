@@ -209,6 +209,8 @@ export interface HttpAdapterConfig {
   booksRunner?: import('../../books/books-runner.js').BooksRunner;
   /** Plaid bank links for the personal budget; absent when the vault is not available. */
   budgetBanks?: { sync: import('../../budget/bank-sync.js').BankSync; plaid: import('../../budget/plaid-client.js').PlaidClient };
+  /** Category suggestions for the budget; without it the suggest route answers 503. */
+  budgetCategoriser?: import('../../budget/categoriser.js').BudgetCategoriser;
   /** Backs the public /api/secret-capture/* routes (one-time tokenized secret capture, #971).
    *  Token-authed, so mounted independently of the bootstrap secret. */
   secretCaptureService?: import('../../secrets/secret-capture-service.js').SecretCaptureService;
@@ -863,7 +865,7 @@ export class HttpAdapter implements Channel {
         });
       }
       const projector = new NetWorthProjector(new BudgetStore(pool), new AccountStore(pool), this.config.timezone ?? 'UTC');
-      await this.app.register(budgetRoutes, { logger, store: new BudgetStore(pool), projector, webAppBootstrapSecret, sessions });
+      await this.app.register(budgetRoutes, { logger, store: new BudgetStore(pool), projector, categoriser: this.config.budgetCategoriser, webAppBootstrapSecret, sessions });
       await this.app.register(budgetAccountsRoutes, { logger, accounts: new AccountStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetLabelsRoutes, { logger, labels: new LabelStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetSheetsRoutes, { logger, sheets: new SheetStore(pool), webAppBootstrapSecret, sessions });

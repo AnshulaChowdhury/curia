@@ -51,7 +51,9 @@ export function toNewTransaction(t: PlaidTransaction, account: string): NewTrans
 
 export class BankSync {
   private readonly history: BankAccountHistory;
-  constructor(private readonly deps: { pool: DbPool; plaid: PlaidClient; secrets: Secrets; budget: Ingest; balances: Balances; logger: Logger }) {
+  constructor(private readonly deps: { pool: DbPool; plaid: PlaidClient; secrets: Secrets; budget: Ingest; balances: Balances; logger: Logger;
+    /** Told after a sync brought new transactions. */
+    onImported?: () => void }) {
     this.history = new BankAccountHistory(deps.pool);
   }
 
@@ -172,6 +174,7 @@ export class BankSync {
         logger.warn({ linkId: id, code: err instanceof PlaidError ? err.code : undefined, err: err instanceof PlaidError ? undefined : err }, 'budget: balance refresh failed');
       }
       await pool.query(`UPDATE budget_bank_links SET status = 'active', last_error = NULL, last_synced_at = now() WHERE id = $1`, [id]);
+      if (added > 0) this.deps.onImported?.();
       return added;
     } catch (err) {
       const needsLogin = err instanceof PlaidError && err.needsLogin;

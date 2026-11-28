@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, Approval, Approved, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
+import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -13,17 +13,21 @@ export type BudgetLoad<T> =
   | { state: 'locked' }
   | { state: 'error'; message: string };
 
-export interface ReconcileData {
+export interface ReviewData {
   month: string;
   /** True when `review` covers every month, not only `month`. */
   allMonths: boolean;
   categories: BudgetCategory[];
-  /** The owner's labels; empty when they could not be read, which costs only the pickers and the filter. */
-  labels: BudgetLabel[];
-  /** The whole budget, month by month, whichever month is being reconciled. */
-  plan: FullPlan;
   /** Transactions with no category, or a guess the owner has not confirmed. */
   review: BudgetTxn[];
+}
+
+export interface BudgetsData {
+  categories: BudgetCategory[];
+  /** The owner's labels; empty when they could not be read, which costs only the pickers and the filter. */
+  labels: BudgetLabel[];
+  /** The whole budget, month by month. */
+  plan: FullPlan;
 }
 
 export interface DashboardData {
@@ -99,18 +103,27 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
       await call(`/api/budget/categories/${encodeURIComponent(id)}/label`, 'PUT', { labelId });
     },
     /**
-     * The whole budget, and what still needs a category in `month`. The grid always includes the `current` month and
-     * runs on to `through` when later months have been asked for.
+     * The whole budget for the Budgets tab. The grid always includes the `current` month and runs on to `through` when
+     * later months have been asked for.
      */
-    loadBudgets: (month: string, current = currentMonth(), through: string | null = null, allMonths = false) => load<ReconcileData>(async () => {
-      const [cats, plan, review, owned] = await Promise.all([
+    loadBudgets: (current = currentMonth(), through: string | null = null) => load<BudgetsData>(async () => {
+      const [cats, plan, owned] = await Promise.all([
         categories(),
         call<FullPlan>(`/api/budget/plan?all=1&from=${encodeURIComponent(current)}${through ? `&through=${encodeURIComponent(through)}` : ''}`),
-        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?${allMonths ? '' : `month=${encodeURIComponent(month)}&`}needsReview=true&limit=500`),
         labels().catch(err => { console.error('budget labels failed to load', err); return []; }),
       ]);
-      return { month, allMonths, categories: cats, plan, review: review.transactions, labels: owned };
+      return { categories: cats, plan, labels: owned };
     }),
+    /** What still needs a category, in one month or in all of them. */
+    loadReview: (month: string, allMonths: boolean) => load<ReviewData>(async () => {
+      const [cats, review] = await Promise.all([
+        categories(),
+        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?${allMonths ? '' : `month=${encodeURIComponent(month)}&`}needsReview=true&limit=500`),
+      ]);
+      return { month, allMonths, categories: cats, review: review.transactions };
+    }),
+    /** Asks the AI to suggest categories now. */
+    suggest: () => call<Suggested>('/api/budget/transactions/suggest', 'POST'),
     /** Everything the dashboard shows: the chosen month, plus net worth, history and bank health as of today. */
     loadDashboard: (month: string, asOf: string) => load<DashboardData>(async () => {
       const [summary, netWorth, trend, banks] = await Promise.all([

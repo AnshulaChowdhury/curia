@@ -171,7 +171,7 @@ describe('budget client, grid edits', () => {
       seen.push({ path, method: init?.method ?? 'GET', body: init?.body as string | undefined });
       return new Response(JSON.stringify({ categories: [], transactions: [] }));
     });
-    await client.loadBudgets('2031-03', '2031-05', '2032-01');
+    await client.loadBudgets('2031-05', '2032-01');
     expect(seen.map(s => s.path)).toContain('/api/budget/plan?all=1&from=2031-05&through=2032-01');
     seen.length = 0;
     await client.setMonthAmounts('a', ['2031-04', '2031-05'], 900);

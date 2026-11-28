@@ -1,9 +1,11 @@
 // Personal budgeting against real Postgres: the SQL behind the summary every screen reads. Skips without DATABASE_URL.
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import pg from 'pg';
 import { BudgetError, BudgetStore } from '../../src/budget/budget-store.js';
 import { LabelStore } from '../../src/budget/label-store.js';
 import { ProposalStore } from '../../src/budget/proposal-store.js';
+import { BudgetCategoriser } from '../../src/budget/categoriser.js';
+import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
@@ -370,6 +372,98 @@ describeIf('budget store', () => {
     await store.addTransactions([bought('Zzrule Grocer')]);
     expect((await sorted())['Zzrule Grocer']).toEqual(['T-Provisions', 'rule']);
     await pool.query(`DELETE FROM budget_proposals WHERE conversation_id = 't-rules-conversation'`);
+  });
+
+  // -- suggestions from a model ---------------------------------------------------------------------------------
+
+  /**
+   * A model that answers for payees starting "Zzai" with the category their name ends in, and null for anyone else's.
+   * "unsure" lowers its confidence. `asked` records the payees it was sent.
+   */
+  const model = (over: { before?: () => Promise<void>; reply?: () => { ok: false; error: string } | { ok: true; text: string } } = {}) => {
+    const asked: string[] = [];
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    const extract = vi.fn(async (prompt: string) => {
+      await over.before?.();
+      if (over.reply) return over.reply();
+      const items = prompt.split('\n').filter(l => l.startsWith('{"n":')).map(l => JSON.parse(l) as { n: number; payee: string });
+      asked.push(...items.map(i => i.payee).filter(p => p.startsWith('Zzai')));
+      const answers = items.map(i => {
+        const wanted = /^Zzai .*?-> (T-\w+)/.exec(i.payee)?.[1];
+        return { n: i.n, category: wanted ?? null, confidence: i.payee.includes('unsure') ? 0.3 : 0.9 };
+      });
+      return { ok: true as const, text: `Here you go: ${JSON.stringify(answers)}` };
+    });
+    return { categoriser: new BudgetCategoriser({ pool, llm: { extract }, logger: logger as unknown as Logger }), extract, asked, logger };
+  };
+  const guessed = async () => {
+    const names = new Map((await store.listCategories()).map(c => [c.id, c.name]));
+    const rows = await store.listTransactions({ month: '2031-03', limit: 500 });
+    return Object.fromEntries(rows.filter(r => r.payee.startsWith('Zzai')).map(r => [`${r.payee} ${r.amountCents}`, [r.categoryId ? names.get(r.categoryId) : null, r.source, r.confidence]]));
+  };
+
+  it('marks the model\'s sure, fitting answers as guesses, asking once per merchant', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.createCategory({ name: 'T-Pay', kind: 'income' });
+    await store.addTransactions([
+      bought('Zzai Grocer -> T-Food', { amountCents: -100 }), bought('Zzai Grocer -> T-Food', { amountCents: -200 }),
+      bought('Zzai unsure -> T-Food', { amountCents: -300 }), bought('Zzai Missing -> T-Nothing', { amountCents: -400 }),
+      bought('Zzai Wrong way -> T-Pay', { amountCents: -500 }), bought('Zzai Salary -> T-Pay', { amountCents: 600 }),
+    ]);
+    const { categoriser, asked } = model();
+    const result = await categoriser.suggest(1000);
+    expect(result.failed).toBe(false);
+    expect(asked.filter(p => p.startsWith('Zzai Grocer'))).toHaveLength(1);
+    expect(await guessed()).toEqual({
+      'Zzai Grocer -> T-Food -100': ['T-Food', 'agent_guess', 0.9], 'Zzai Grocer -> T-Food -200': ['T-Food', 'agent_guess', 0.9],
+      'Zzai unsure -> T-Food -300': [null, null, null], 'Zzai Missing -> T-Nothing -400': [null, null, null],
+      'Zzai Wrong way -> T-Pay -500': [null, null, null], 'Zzai Salary -> T-Pay 600': ['T-Pay', 'agent_guess', 0.9],
+    });
+    expect((await store.summary('2031-03')).needsYou.guesses).toBeGreaterThanOrEqual(3);
+  });
+
+  it('asks about an unanswered one again only when the owner asks', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.addTransactions([bought('Zzai Missing -> T-Nothing')]);
+    const { categoriser, asked, logger } = model();
+    await categoriser.suggest(1000);
+    expect(asked).toHaveLength(1);
+    categoriser.request();                                        // as after a bank sync
+    await vi.waitFor(() => expect(logger.info).toHaveBeenCalledTimes(2));
+    expect(asked).toHaveLength(1);
+    await categoriser.suggest(1000);                              // the button
+    expect(asked).toHaveLength(2);
+  });
+
+  it('runs the rules first, so the model is not asked about what they cover', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.addTransactions([bought('Zzai Ruled -> T-Food')]);
+    await pool.query(`INSERT INTO budget_rules (id, yaml) VALUES (1, $1)`, ['rules:\n  - match: zzai ruled\n    category: T-Food\n']);
+    const { categoriser, asked } = model();
+    await categoriser.suggest(1000);
+    expect(asked).toEqual([]);
+    expect((await guessed())['Zzai Ruled -> T-Food -2500']).toEqual(['T-Food', 'rule', null]);
+  });
+
+  it('never overrides a choice made while the model was thinking', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    const fun = await store.createCategory({ name: 'T-Fun' });
+    await store.addTransactions([bought('Zzai Race -> T-Food')]);
+    const { categoriser } = model({ before: async () => { await store.categorise([await idOf('Zzai Race -> T-Food')], fun.id); } });
+    await categoriser.suggest(1000);
+    expect((await guessed())['Zzai Race -> T-Food -2500']).toEqual(['T-Fun', 'you', null]);
+  });
+
+  it('reports a failed or unreadable answer and leaves those to be asked again', async () => {
+    await store.createCategory({ name: 'T-Food' });
+    await store.addTransactions([bought('Zzai Later -> T-Food')]);
+    for (const reply of [() => ({ ok: false as const, error: 'overloaded' }), () => ({ ok: true as const, text: 'I cannot help with that.' })]) {
+      const result = await model({ reply }).categoriser.suggest(1000);
+      expect(result.failed).toBe(true);
+      expect(result.remaining).toBeGreaterThanOrEqual(1);
+    }
+    const { rows } = await pool.query<{ asked: boolean }>(`SELECT ai_asked_at IS NOT NULL AS asked FROM budget_transactions WHERE payee = 'Zzai Later -> T-Food'`);
+    expect(rows).toEqual([{ asked: false }]);
   });
 });
 

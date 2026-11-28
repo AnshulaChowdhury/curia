@@ -58,6 +58,7 @@ export function ReviewList({ txns, categories, busy, onCategorise, onApprove }: 
                     {closed && <option value={closed.id} disabled>{displayName(closed)}</option>}
                     {categories.filter(c => !c.archived).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
+                  {t.source === 'agent_guess' && <span className="bud-chip">AI suggestion</span>}
                   {t.source === 'agent_guess' && t.categoryId && !closed && (
                     <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onCategorise(t.id, t.categoryId!, remember(t))}>Confirm guess</button>
                   )}
@@ -76,7 +77,7 @@ export function ReviewList({ txns, categories, busy, onCategorise, onApprove }: 
   );
 }
 
-export function ReconcileSection({ month, allMonths = false, data, busy, error, notice, onMonth, onAllMonths, onCategorise, onApprove }: {
+export function ReconcileSection({ month, allMonths = false, data, busy, suggesting = false, error, notice, onMonth, onAllMonths, onSuggest, onCategorise, onApprove }: {
   month: string;
   /** Every month's waiting transactions, not only the chosen month's. */
   allMonths?: boolean;
@@ -84,7 +85,10 @@ export function ReconcileSection({ month, allMonths = false, data, busy, error, 
   data: { categories: BudgetCategory[]; review: BudgetTxn[] } | null;
   busy: boolean;
   error: string | null;
-  /** What the last approval did beyond what was clicked. */
+  /** The AI is being asked. */
+  suggesting?: boolean;
+  onSuggest?: () => void;
+  /** What the last approval or request for suggestions did. */
   notice?: string | null;
   onMonth: (month: string) => void;
   onAllMonths?: (all: boolean) => void;
@@ -106,14 +110,18 @@ export function ReconcileSection({ month, allMonths = false, data, busy, error, 
             </label>
           )}
           {!allMonths && <MonthPicker month={month} onMonth={onMonth} />}
+          {onSuggest && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onSuggest}>{suggesting ? 'Asking the AI…' : 'Categorize with AI'}</button>
+          )}
         </div>
       </div>
-      <p className="bud-hint">With “Remember” ticked, your choice is saved to the <a href="/budget/rules">rules</a> and used for that merchant from now on.</p>
+      <p className="bud-hint">With “Remember” ticked, your choice is saved to the <a href="/budget/rules">rules</a> and used for that merchant from now on.
+        The AI looks only at what no rule matches, and its suggestions count towards spending until you change them.</p>
       {error && <p className="bud-error" role="alert">{error}</p>}
       {notice && <p className="bud-ok" role="status">{notice}</p>}
       {!data ? <p className="bud-hint" role="status">Loading…</p>
         : data.review.length === 0 ? <p className="bud-hint">Nothing to categorise{allMonths ? '' : ` in ${formatMonth(month)}`}.</p>
-          : data.categories.every(c => c.archived) ? <p className="bud-hint">Add a budget below, then assign these here.</p>
+          : data.categories.every(c => c.archived) ? <p className="bud-hint">Add a category on the <a href="/budget/budgets">Budgets</a> tab, then assign these here.</p>
             : <div className="bud-table-wrap bud-review-scroll"><ReviewList txns={data.review} categories={data.categories} busy={busy} onCategorise={onCategorise} onApprove={onApprove} /></div>}
     </section>
   );

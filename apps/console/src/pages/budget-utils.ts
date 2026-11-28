@@ -58,6 +58,15 @@ export interface Approval { id: string; categoryId: string; remember: boolean }
 /** What an approval did beyond the transactions clicked. */
 export interface Approved { alsoChanged: number; notRemembered: number }
 
+/** What a request for AI suggestions did. */
+export interface Suggested { asked: number; suggested: number; failed: boolean; remaining: number }
+
+export function suggestNotice({ asked, suggested, failed, remaining }: Suggested): string {
+  const first = suggested > 0 ? `The AI suggested ${suggested} categor${suggested === 1 ? 'y' : 'ies'}. Approve or change them below.`
+    : asked > 0 ? 'The AI was not sure about any of these.' : 'There was nothing to ask the AI about. It needs uncategorised transactions and at least one category.';
+  return [first, failed ? 'It stopped part way; press again to continue.' : '', remaining > 0 ? `${remaining} not yet looked at; press again.` : ''].filter(Boolean).join(' ');
+}
+
 export function approvalNotice({ alsoChanged, notRemembered }: Approved): string | null {
   const parts = [
     alsoChanged > 0 ? `Also categorised ${alsoChanged} other transaction${alsoChanged === 1 ? '' : 's'} by the same rule${alsoChanged === 1 ? '' : 's'}.` : '',

@@ -5,8 +5,9 @@ import { act, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { RulesEditor, type RulesClient } from './BudgetRulesPage.js';
 import { ReconcileSection, ReviewList } from './ReconcilePanel.js';
+import { Categorize, type CategorizeClient } from './BudgetCategorizePage.js';
 import { createBudgetClient } from './budget-data.js';
-import { approvalNotice, type BudgetCategory, type BudgetTxn } from './budget-utils.js';
+import { approvalNotice, suggestNotice, type BudgetCategory, type BudgetTxn } from './budget-utils.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -68,6 +69,50 @@ describe('ReconcileSection', () => {
   });
 });
 
+describe('Categorize tab', () => {
+  const client = (over: Partial<CategorizeClient> = {}): CategorizeClient => ({
+    loadReview: vi.fn(async (month: string, allMonths: boolean) => ({ state: 'ok' as const, data: { month, allMonths, categories, review: [txn('Shop', { source: 'agent_guess', categoryId: 'food' })] } })),
+    approve: vi.fn(async () => ({ alsoChanged: 0, notRemembered: 0 })),
+    suggest: vi.fn(async () => ({ asked: 3, suggested: 2, failed: false, remaining: 0 })), ...over,
+  });
+
+  it('shows every month unless a link named one', async () => {
+    const all = client();
+    await show(<Categorize search="" client={all} />);
+    expect(all.loadReview).toHaveBeenLastCalledWith(expect.stringMatching(/^\d{4}-\d{2}$/), true);
+    act(() => root!.unmount());
+    const one = client();
+    const { host } = await show(<Categorize search="?month=2031-03" client={one} />);
+    expect(one.loadReview).toHaveBeenLastCalledWith('2031-03', false);
+    expect(host.querySelector('input[type="month"]')).not.toBeNull();
+  });
+
+  it('asks the AI from its button, says what came back and reloads, marking guesses as the AI’s', async () => {
+    const c = client();
+    const { host, click, button } = await show(<Categorize search="" client={c} />);
+    expect(host.textContent).toContain('AI suggestion');
+    await click(button('Categorize with AI'));
+    expect(c.suggest).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain('The AI suggested 2 categories.');
+    expect(c.loadReview).toHaveBeenCalledTimes(2);
+    await click(button('Confirm guess'));
+    expect(c.approve).toHaveBeenCalledWith([{ id: 'Shop', categoryId: 'food', remember: true }]);
+  });
+
+  it('says so when the AI could not be asked', async () => {
+    const { host, click, button } = await show(<Categorize search="" client={client({ suggest: vi.fn(async () => ({ asked: 0, suggested: 0, failed: true, remaining: 5 })) })} />);
+    await click(button('Categorize with AI'));
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('could not make suggestions');
+    expect(button('Categorize with AI').disabled).toBe(false);
+  });
+
+  it('words what a request did', () => {
+    expect(suggestNotice({ asked: 2, suggested: 0, failed: false, remaining: 0 })).toBe('The AI was not sure about any of these.');
+    expect(suggestNotice({ asked: 0, suggested: 0, failed: false, remaining: 0 })).toContain('nothing to ask');
+    expect(suggestNotice({ asked: 9, suggested: 1, failed: true, remaining: 4 })).toContain('4 not yet looked at');
+  });
+});
+
 describe('approvalNotice', () => {
   it('says only what happened beyond the click', () => {
     expect(approvalNotice({ alsoChanged: 0, notRemembered: 0 })).toBeNull();
@@ -113,7 +158,7 @@ describe('budget client, approvals', () => {
   it('asks for every month, approves several and saves rules', async () => {
     const seen: string[] = [];
     const c = createBudgetClient(async (path, init) => { seen.push(`${init?.method} ${path} ${String(init?.body ?? '')}`.trim()); return new Response(JSON.stringify({ categories: [], transactions: [], labels: [] })); });
-    await c.loadBudgets('2031-03', '2031-03', null, true);
+    await c.loadReview('2031-03', true);
     expect(seen).toContain('GET /api/budget/transactions?needsReview=true&limit=500');
     seen.length = 0;
     await c.approve([{ id: 't', categoryId: 'food', remember: true }]);

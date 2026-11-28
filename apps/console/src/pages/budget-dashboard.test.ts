@@ -68,7 +68,7 @@ describe('action items and columns', () => {
   it('lists what needs the owner', () => {
     const items = actionItems({ summary: summary(cats, 2), netWorth: NOTHING, banks: [{ id: 'l', institution: 'Invented Bank', status: 'needs_login' }] });
     expect(items.map(i => i.key)).toEqual(['bank-l', 'loose', 'over', 'nobalances']);
-    expect(items[1]).toMatchObject({ strong: '2 transactions', rest: 'have no category', href: '/budget/budgets?month=2031-03' });
+    expect(items[1]).toMatchObject({ strong: '2 transactions', rest: 'have no category', href: '/budget/categorize?month=2031-03' });
     expect(items.at(-1)).toMatchObject({ href: '#bud-networth' });
   });
   it('is empty when nothing is wrong', () => {
