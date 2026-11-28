@@ -24,6 +24,8 @@ export interface BudgetAccount {
   currency: string;
   balanceCents: number | null;
   asOf: string;
+  /** The owner's label: the entry's own, or for a bank account the one on its account name. */
+  labelId: string | null;
 }
 
 export interface NetWorth {
@@ -68,20 +70,26 @@ export function netWorth(accounts: BudgetAccount[]): NetWorth {
 
 interface Row {
   id: string; link_id: string | null; institution: string; name: string; mask: string | null; type: AccountType;
-  currency: string; balance_cents: string | null; as_of: Date;
+  currency: string; balance_cents: string | null; as_of: Date; label_id: string | null;
 }
 const toAccount = (r: Row): BudgetAccount => ({
   id: r.id, source: r.link_id ? 'bank' : 'manual', institution: r.institution, name: r.name, mask: r.mask, type: r.type,
   side: isDebt(r.type) ? 'debt' : 'asset', currency: r.currency,
-  balanceCents: r.balance_cents === null ? null : Number(r.balance_cents), asOf: r.as_of.toISOString(),
+  balanceCents: r.balance_cents === null ? null : Number(r.balance_cents), asOf: r.as_of.toISOString(), labelId: r.label_id,
 });
-const COLUMNS = 'id, link_id, institution, name, mask, type, currency, balance_cents, as_of';
+const COLUMNS = 'id, link_id, institution, name, mask, type, currency, balance_cents, as_of, label_id';
 
 export class AccountStore {
   constructor(private readonly pool: DbPool) {}
 
   async summary(): Promise<NetWorth> {
-    const { rows } = await this.pool.query<Row>(`SELECT ${COLUMNS} FROM budget_accounts ORDER BY lower(institution), lower(name), id`);
+    const { rows } = await this.pool.query<Row>(
+      `SELECT a.id, a.link_id, a.institution, a.name, a.mask, a.type, a.currency, a.balance_cents, a.as_of,
+              COALESCE(a.label_id, n.label_id) AS label_id
+       FROM budget_accounts a
+       LEFT JOIN budget_bank_account_history h ON h.external_id = a.external_id
+       LEFT JOIN budget_account_labels n ON n.account = h.label
+       ORDER BY lower(a.institution), lower(a.name), a.id`);
     return netWorth(rows.map(toAccount));
   }
 

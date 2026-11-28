@@ -102,6 +102,68 @@ describe('PlanGrid', () => {
   });
 });
 
+describe('PlanGrid labels', () => {
+  const labels = [{ id: 'j', name: 'Joint', accounts: 0, categories: 1 }, { id: 'm', name: 'Mine', accounts: 0, categories: 1 }, { id: 'e', name: 'Empty', accounts: 0, categories: 0 }];
+  const tagged: FullPlan = {
+    ...plan,
+    categories: [
+      { ...plan.categories[0]!, labelId: 'm' },
+      { ...plan.categories[1]!, labelId: 'j' },
+      { categoryId: 'fun', name: 'Fun', kind: 'expense', labelId: null, amounts: [cell(1000), cell(1000), cell(1000)] },
+    ],
+  };
+  const names = (host: HTMLElement) => [...host.querySelectorAll('tbody th[scope="row"].bud-name')].map(th => th.firstChild?.textContent);
+  const row = (host: HTMLElement, title: string) => [...host.querySelectorAll('tr')].find(tr => tr.querySelector('th')?.textContent === title);
+  const cells = (host: HTMLElement, title: string) => [...row(host, title)!.querySelectorAll('td')].map(td => td.textContent);
+
+  it('puts a label on a category, or takes it off', () => {
+    const onLabel = vi.fn();
+    const { host } = show({ plan: tagged, labels, onLabel });
+    const box = host.querySelector<HTMLSelectElement>('select[aria-label="Label of Rent"]')!;
+    expect(box.value).toBe('j');
+    act(() => { box.value = 'm'; box.dispatchEvent(new Event('change', { bubbles: true })); });
+    act(() => { box.value = ''; box.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(onLabel.mock.calls).toEqual([['rent', 'm'], ['rent', null]]);
+  });
+
+  it('shows and adds up only the categories of the labels pressed, without projected net worth', () => {
+    const { host, click } = show({ plan: tagged, labels });
+    expect(names(host)).toEqual(['Pay', 'Rent', 'Fun']);
+    click('Joint');
+    expect(names(host)).toEqual(['Rent']);
+    expect(cells(host, 'Total expenses')).toEqual(['$2,000.00', '$0.00', '$2,100.00']);
+    expect(cells(host, 'Left over')).toEqual(['-$2,000.00', '$0.00', '-$2,100.00']);
+    // April is the one month projected.
+    expect(cells(host, 'Income less expenses')).toEqual(['—', '$0.00', '—']);
+    expect(host.textContent).not.toContain('Net worth at month end');
+    expect(host.textContent).not.toContain('Net worth today');
+    click('Mine');                                                         // either label
+    expect(names(host)).toEqual(['Pay', 'Rent']);
+    expect(cells(host, 'Income less expenses')).toEqual(['—', '$5,000.00', '—']);
+    click('All');
+    expect(names(host)).toEqual(['Pay', 'Rent', 'Fun']);
+    expect(host.textContent).toContain('Net worth at month end');
+  });
+
+  it('never copies forward into a category that is filtered away', () => {
+    const { host, click, select, button } = show({ plan: tagged, labels });
+    select(`Rent, ${monthName('2031-03')}`);
+    expect(button(/^Copy Rent/)).toBeDefined();
+    click('Mine');
+    expect(button(/^Copy/)).toBeUndefined();
+    expect(host.textContent).toContain('select it first');
+  });
+
+  it('says when nothing matches, and forgets a label that was deleted', () => {
+    const { host, click, rerender } = show({ plan: tagged, labels });
+    click('Empty');
+    expect(host.textContent).toContain('No categories have that label');
+    expect(host.querySelector('table')).toBeNull();
+    rerender({ labels: labels.slice(0, 2) });
+    expect(names(host)).toEqual(['Pay', 'Rent', 'Fun']);
+  });
+});
+
 describe('budget client, grid edits', () => {
   it('asks for later months, sets several at once and changes a type alone', async () => {
     const seen: Array<{ path: string; method: string; body?: string }> = [];

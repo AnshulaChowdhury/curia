@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Fixed
 
+- **Budget grid** — copy-forward confirmation no longer overlaps content on narrow screens.
 - **Bank reconnect** — renews the existing connection instead of adding a second one.
 - **Duplicate bank accounts** — blocked with an explanation; re-added accounts import only newer transactions.
 - **Proposal card** — later months were cut off; now scrolls, with a visible scrollbar.
@@ -30,6 +31,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Budget labels** — tag accounts and categories; filter the budget grid by label.
 - **Budget grid** — all months, pinned headings, type changes, net worth and copy-forward.
 - **History** — Settings now shows every agent action with its inputs and outputs.
 - **`tool.recorded` event** — new bus event type records tools run outside agent turns.

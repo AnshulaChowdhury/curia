@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, BudgetCategory, BudgetSummary, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
+import type { AccountType, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -16,6 +16,8 @@ export type BudgetLoad<T> =
 export interface ReconcileData {
   month: string;
   categories: BudgetCategory[];
+  /** The owner's labels; empty when they could not be read, which costs only the pickers and the filter. */
+  labels: BudgetLabel[];
   /** The whole budget, month by month, whichever month is being reconciled. */
   plan: FullPlan;
   /** This month's transactions with no category, or a guess the owner has not confirmed. */
@@ -70,18 +72,42 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
   // Archived ones too: the Budgets page lists them, and the review list has to name one a transaction still points at.
   const categories = async () => (await call<{ categories: BudgetCategory[] }>('/api/budget/categories?archived=1')).categories;
 
+  const labels = async () => (await call<{ labels?: BudgetLabel[] }>('/api/budget/labels')).labels ?? [];
+
   return {
+    /** Every label, and every account that can carry one. */
+    loadAccountLabels: () => load<{ labels: BudgetLabel[]; accounts: LabelledAccount[] }>(async () => {
+      const [all, accounts] = await Promise.all([labels(), call<{ accounts: LabelledAccount[] }>('/api/budget/account-labels')]);
+      return { labels: all, accounts: accounts.accounts };
+    }),
+    async createLabel(name: string): Promise<void> {
+      await call('/api/budget/labels', 'POST', { name });
+    },
+    async renameLabel(id: string, name: string): Promise<void> {
+      await call(`/api/budget/labels/${encodeURIComponent(id)}`, 'PATCH', { name });
+    },
+    async deleteLabel(id: string): Promise<void> {
+      await call(`/api/budget/labels/${encodeURIComponent(id)}`, 'DELETE');
+    },
+    async setAccountLabel(account: LabelledAccount, labelId: string | null): Promise<void> {
+      if (account.id) await call(`/api/budget/accounts/${encodeURIComponent(account.id)}/label`, 'PUT', { labelId });
+      else await call('/api/budget/account-labels', 'PUT', { account: account.name, labelId });
+    },
+    async setCategoryLabel(id: string, labelId: string | null): Promise<void> {
+      await call(`/api/budget/categories/${encodeURIComponent(id)}/label`, 'PUT', { labelId });
+    },
     /**
      * The whole budget, and what still needs a category in `month`. The grid always includes the `current` month and
      * runs on to `through` when later months have been asked for.
      */
     loadBudgets: (month: string, current = currentMonth(), through: string | null = null) => load<ReconcileData>(async () => {
-      const [cats, plan, review] = await Promise.all([
+      const [cats, plan, review, owned] = await Promise.all([
         categories(),
         call<FullPlan>(`/api/budget/plan?all=1&from=${encodeURIComponent(current)}${through ? `&through=${encodeURIComponent(through)}` : ''}`),
         call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?month=${encodeURIComponent(month)}&needsReview=true&limit=500`),
+        labels().catch(err => { console.error('budget labels failed to load', err); return []; }),
       ]);
-      return { month, categories: cats, plan, review: review.transactions };
+      return { month, categories: cats, plan, review: review.transactions, labels: owned };
     }),
     /** Everything the dashboard shows: the chosen month, plus net worth, history and bank health as of today. */
     loadDashboard: (month: string, asOf: string) => load<DashboardData>(async () => {

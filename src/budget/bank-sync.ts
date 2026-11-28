@@ -138,11 +138,10 @@ export class BankSync {
         for (const account of accounts) {
           let record = known.get(account.account_id);
           if (!record) {
-            record = await this.history.register(id, row.institution, account, account.account_id in row.accounts);
+            record = await this.history.register(id, row.institution, account, row.accounts[account.account_id]);
             known.set(account.account_id, record);
           }
           if (record.blocked) { delete labels[account.account_id]; continue; }
-          if (!record.labelPinned) record.label = accountLabelFor(row.institution, account);
           record.subtype = identityOf(row.institution, account).subtype;
           labels[account.account_id] = record.label;
           out.push({ account, record });
@@ -155,7 +154,7 @@ export class BankSync {
         const items = res.added.flatMap(t => {
           const record = known.get(t.account_id);
           if (record?.blocked) return [];
-          const item = toNewTransaction(t, labels[t.account_id] ?? row.institution);
+          const item = toNewTransaction(t, record?.label ?? labels[t.account_id] ?? row.institution);
           return item && (!record || isNewSinceReconnect(record, item.date, item.amountCents)) ? [item] : [];
         });
         added += (await budget.addTransactions(items)).added;

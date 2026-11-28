@@ -1,10 +1,11 @@
 // The whole budget month by month: a row per category, grouped into income, expenses and savings, a column per month,
 // with net worth underneath if the budget holds. Category names and month headings stay put while it scrolls. Each
 // amount saves as it is edited (empty goes back to the category's usual monthly amount), and the selected one can be
-// copied to every later month.
+// copied to every later month. Filtered to some labels, it shows and adds up only their categories.
 
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { formatCents, formatMonth, KIND_LABEL, MAX_GRID_MONTHS, type BudgetPlan, type CategoryKind, type FullPlan } from './budget-utils.js';
+import { formatCents, formatMonth, KIND_LABEL, MAX_GRID_MONTHS, type BudgetLabel, type BudgetPlan, type CategoryKind, type FullPlan } from './budget-utils.js';
+import { LabelSelect } from './LabelSelect.js';
 import { AmountInput } from './AmountInput.js';
 import { NetWorthNote, netWorthRows } from './chat/ProposalNetWorth.js';
 
@@ -55,22 +56,62 @@ export function FillForward({ plan, selected, saving, onFill }: {
   );
 }
 
-export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill, onAddMonths }: {
+/** Which labels' categories the grid shows: any of those pressed, or everything when none is. */
+function LabelFilter({ labels, chosen, onChange }: { labels: BudgetLabel[]; chosen: string[]; onChange: (ids: string[]) => void }) {
+  const button = (key: string, text: string, pressed: boolean, next: string[]) => (
+    <button key={key} type="button" className={`btn btn-sm ${pressed ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={pressed} onClick={() => onChange(next)}>{text}</button>
+  );
+  return (
+    <div className="bud-actions bud-labelfilter" role="group" aria-label="Show categories labelled">
+      <span className="bud-hint">Show</span>
+      {button('all', 'All', chosen.length === 0, [])}
+      {labels.map(l => button(l.id, l.name, chosen.includes(l.id), chosen.includes(l.id) ? chosen.filter(id => id !== l.id) : [...chosen, l.id]))}
+    </div>
+  );
+}
+
+/** Income less expenses under a filtered grid, for the months a projection covers. Savings are money kept. */
+function filteredFooter(categories: BudgetPlan['categories'], months: string[], future: (month: string) => boolean) {
+  const sum = (kind: CategoryKind, at: number) => total(categories.filter(c => c.kind === kind), at);
+  return (
+    <tfoot>
+      <tr>
+        <th scope="row">Income less expenses</th>
+        {months.map((m, i) => <td key={m} className="bud-right">{future(m) ? formatCents(sum('income', i) - sum('expense', i)) : '—'}</td>)}
+      </tr>
+    </tfoot>
+  );
+}
+
+export function PlanGrid({ plan, current, saving = false, labels = [], onSet, onType, onLabel, onFill, onAddMonths }: {
   plan: BudgetPlan & Partial<Pick<FullPlan, 'projection' | 'truncated'>>;
   /** This month, marked in the headings and scrolled into view. */
   current?: string;
   /** An edit is still being saved. */
   saving?: boolean;
+  /** The owner's labels, to put on categories and to filter by. */
+  labels?: BudgetLabel[];
   onSet: (categoryId: string, month: string, cents: number | null) => void;
   onType?: (categoryId: string, kind: CategoryKind) => void;
+  onLabel?: (categoryId: string, labelId: string | null) => void;
   onFill?: (categoryId: string, months: string[], cents: number) => void;
   onAddMonths?: (count: number) => void;
 }) {
   const [selected, setSelected] = useState<Selected | null>(null);
-  const groups = ORDER.map(kind => ({ kind, rows: plan.categories.filter(c => c.kind === kind) })).filter(g => g.rows.length > 0);
-  const income = plan.categories.filter(c => c.kind === 'income');
-  const out = plan.categories.filter(c => c.kind !== 'income');
+  const [wanted, setWanted] = useState<string[]>([]);
+  // A label deleted since it was pressed no longer filters.
+  const chosen = wanted.filter(id => labels.some(l => l.id === id));
+  const filtered = chosen.length > 0;
+  // The one list everything below is drawn and added up from, so nothing hidden is counted or overwritten.
+  const categories = filtered ? plan.categories.filter(c => c.labelId && chosen.includes(c.labelId)) : plan.categories;
+  const groups = ORDER.map(kind => ({ kind, rows: categories.filter(c => c.kind === kind) })).filter(g => g.rows.length > 0);
+  const income = categories.filter(c => c.kind === 'income');
+  const out = categories.filter(c => c.kind !== 'income');
+  // Shown whenever the whole budget has it, so a label with only expenses reads as the shortfall it is.
+  const showLeftOver = plan.categories.some(c => c.kind === 'income') && plan.categories.some(c => c.kind !== 'income');
   const projection = plan.projection ?? null;
+  const projected = new Set(projection?.months.map(m => m.month));
+  const future = (m: string) => (projection ? projected.has(m) : current !== undefined && m > current);
 
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
@@ -78,7 +119,8 @@ export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill,
   // On arrival this month is brought beside the category names; months added later are scrolled to.
   useEffect(() => {
     const box = scroller.current;
-    if (!box) return;
+    // With no table (nothing matches a filter), the next one is positioned as on arrival.
+    if (!box) { shown.current = 0; return; }
     if (shown.current === 0) {
       const now = box.querySelector<HTMLElement>('thead th.is-current');
       const names = box.querySelector<HTMLElement>('thead th:first-child');
@@ -92,7 +134,7 @@ export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill,
     <section className="dash-card" aria-labelledby="bud-plan-h">
       <div className="dash-card-head">
         <h2 id="bud-plan-h" className="dash-card-title">Budget by month</h2>
-        {onAddMonths && groups.length > 0 && (
+        {onAddMonths && plan.categories.length > 0 && (
           <div className="bud-actions">
             <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(1)}>Add a month</button>
             <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(12)}>Add a year</button>
@@ -100,10 +142,13 @@ export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill,
         )}
       </div>
       {plan.truncated && <p className="bud-hint" role="status">The budget is longer than this page shows: {formatMonth(plan.months[0]!)} to {formatMonth(plan.months[count - 1]!)} is shown.</p>}
-      {groups.length === 0 ? <p className="bud-hint">No categories yet. Add one below, or attach your budget in Chat and ask for categories.</p> : (
+      {plan.categories.length > 0 && labels.length > 0 && <LabelFilter labels={labels} chosen={chosen} onChange={setWanted} />}
+      {plan.categories.length === 0 ? <p className="bud-hint">No categories yet. Add one below, or attach your budget in Chat and ask for categories.</p>
+        : groups.length === 0 ? <p className="bud-hint" role="status">No categories have {chosen.length === 1 ? 'that label' : 'those labels'}. Press All, then label some.</p> : (
         <>
-          <NetWorthNote projection={projection} asBudgeted />
-          {onFill && <FillForward plan={plan} selected={selected} saving={saving} onFill={onFill} />}
+          {filtered ? <p className="bud-hint" role="status">Totals count only the labelled categories shown. Net worth is projected for the whole budget only.</p>
+            : <NetWorthNote projection={projection} asBudgeted />}
+          {onFill && <FillForward plan={{ months: plan.months, categories }} selected={selected} saving={saving} onFill={onFill} />}
           <div className="bud-plan-scroll" ref={scroller}><table className="bud-table bud-plan">
             <thead>
               <tr>
@@ -127,6 +172,10 @@ export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill,
                             {ORDER.map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                           </select>
                         )}
+                        {onLabel && labels.length > 0 && (
+                          <LabelSelect className="chat-proposal-type" labels={labels} value={c.labelId ?? null} name={`Label of ${c.name}`}
+                            onChange={labelId => onLabel(c.categoryId, labelId)} />
+                        )}
                       </th>
                       {plan.months.map((m, i) => (
                         <td key={m} className="bud-right" onFocus={() => setSelected({ categoryId: c.categoryId, month: m })}>
@@ -141,14 +190,14 @@ export function PlanGrid({ plan, current, saving = false, onSet, onType, onFill,
                   </tr>
                 </Fragment>
               ))}
-              {income.length > 0 && out.length > 0 && (
+              {showLeftOver && (
                 <tr className="bud-plan-total">
                   <th scope="row">Left over</th>
                   {plan.months.map((m, i) => <td key={m} className="bud-right">{formatCents(total(income, i) - total(out, i))}</td>)}
                 </tr>
               )}
             </tbody>
-            {netWorthRows(projection, plan.months)}
+            {filtered ? filteredFooter(categories, plan.months, future) : netWorthRows(projection, plan.months)}
           </table></div>
         </>
       )}

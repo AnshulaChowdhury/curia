@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
+import { AccountLabels } from './AccountLabels.js';
 import { AddTransactions } from './BudgetAccountsPanel.js';
 import { ActionItems, CategoryBar, SpendingPanel, StatusColumn, Tiles } from './BudgetDashboard.js';
 import { MonthPicker } from './MonthPicker.js';
@@ -7,7 +8,7 @@ import { NetWorthSection } from './NetWorthPanel.js';
 import { budgetClient, type BudgetLoad, type DashboardData } from './budget-data.js';
 import { currentMonth, today } from './budget-utils.js';
 
-export function OverviewView({ load, month, onMonth, onChanged, accounts }: {
+export function OverviewView({ load, month, onMonth, onChanged, accounts, labels }: {
   load: BudgetLoad<DashboardData> | null;
   month: string;
   onMonth: (month: string) => void;
@@ -15,6 +16,8 @@ export function OverviewView({ load, month, onMonth, onChanged, accounts }: {
   onChanged: () => Promise<void>;
   /** The "add transactions" panel. A slot, so this view stays free of data fetching. */
   accounts: ReactNode;
+  /** The account labels card, a slot for the same reason. */
+  labels?: ReactNode;
 }) {
   const data = load?.state === 'ok' ? load.data : null;
 
@@ -40,6 +43,7 @@ export function OverviewView({ load, month, onMonth, onChanged, accounts }: {
             <StatusColumn data={data} column="under" />
           </div>
           <NetWorthSection data={data.netWorth} onChanged={onChanged} />
+          {labels}
         </>
       )}
 
@@ -58,7 +62,9 @@ export default function BudgetOverviewPage() {
     const result = await budgetClient.loadDashboard(m, today());
     if (wanted.current === m) setLoad(result);
   }, []);
-  const reload = useCallback(() => refresh(wanted.current), [refresh]);
+  // Counted up when an import, a sync or an edit may have changed which accounts there are.
+  const [changes, setChanges] = useState(0);
+  const reload = useCallback(() => { setChanges(n => n + 1); return refresh(wanted.current); }, [refresh]);
 
   useEffect(() => {
     wanted.current = month;
@@ -74,6 +80,7 @@ export default function BudgetOverviewPage() {
         onMonth={setMonth}
         onChanged={reload}
         accounts={<AddTransactions onChanged={() => void reload()} />}
+        labels={<AccountLabels version={changes} />}
       />
     </BudgetShell>
   );

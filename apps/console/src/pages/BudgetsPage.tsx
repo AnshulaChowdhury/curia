@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { ReconcileSection } from './ReconcilePanel.js';
 import { PlanGrid } from './PlanGrid.js';
+import { LabelSelect } from './LabelSelect.js';
 import { budgetClient, type BudgetLoad, type ReconcileData } from './budget-data.js';
 import {
   currentMonth, isMonth, formatCents, centsToDollarInput, shiftMonth, validateDraft, KIND_LABEL,
@@ -161,7 +162,8 @@ export default function BudgetsPage() {
       <BudgetGate load={load} />
       {data && (
         <>
-          <PlanGrid plan={data.plan} current={currentMonth()} saving={saving > 0}
+          <PlanGrid plan={data.plan} current={currentMonth()} saving={saving > 0} labels={data.labels}
+            onLabel={(id, labelId) => save('that label', () => budgetClient.setCategoryLabel(id, labelId))}
             onSet={(id, m, cents) => save('that amount', () => budgetClient.setMonthAmount(id, m, cents))}
             onType={(id, kind) => save('that type', () => budgetClient.setKind(id, kind))}
             onFill={(id, months, cents) => save('those amounts', () => budgetClient.setMonthAmounts(id, months, cents))}
@@ -260,12 +262,16 @@ export default function BudgetsPage() {
               <p className="bud-hint">Their transactions keep them and past months still show them. Nothing new can be added.</p>
               <div className="bud-table-wrap"><table className="bud-table">
                 <thead>
-                  <tr><th scope="col">Category</th><th scope="col" className="bud-right">Transactions</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
+                  <tr><th scope="col">Category</th>{data.labels.length > 0 && <th scope="col">Label</th>}<th scope="col" className="bud-right">Transactions</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {archived.map(c => (
                     <tr key={c.id}>
                       <td>{c.name}</td>
+                      {data.labels.length > 0 && (
+                        <td><LabelSelect className="bud-input" labels={data.labels} value={c.labelId ?? null} name={`Label of archived ${c.name}`}
+                          onChange={labelId => save('that label', () => budgetClient.setCategoryLabel(c.id, labelId))} /></td>
+                      )}
                       <td className="bud-right">{c.transactionCount}</td>
                       <td className="bud-right">{c.transactionCount === 0 && (
                         <RetireActions c={c} confirming={confirmId === c.id} onAsk={() => setConfirmId(c.id)} onKeep={() => setConfirmId(null)} onConfirm={() => void retire(c)} />
