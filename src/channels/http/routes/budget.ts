@@ -14,9 +14,11 @@
 //   GET    /api/budget/summary?month=YYYY-MM        — spent against budget per category, and what needs the owner
 //   GET    /api/budget/trend?asOf=YYYY-MM-DD        — money out and in by month, and period-on-period spending
 //   GET    /api/budget/transactions                 — filter by month, category, account, needsReview
-//   PATCH  /api/budget/transactions/:id             — set or clear one transaction's category
+//   PATCH  /api/budget/transactions/:id             — set or clear one transaction's category; with remember: true,
+//                                                     the choice also becomes a rule for its merchant
+//   POST   /api/budget/transactions/approve         — {items: [{id, categoryId, remember}]}: approve several at once
 //   POST   /api/budget/transactions/bulk-categorise — set or clear the category of up to 500 transactions
-//   GET    /api/budget/rules, PUT /api/budget/rules — the categorisation rules, one YAML document
+//   GET    /api/budget/rules, PUT /api/budget/rules — the categorisation rules, one YAML document; saving applies them
 //   POST   /api/budget/imports?name=…&account=…     — a bank file (raw body: .qbo/.ofx, or RBC/Tangerine/CIBC .csv) into transactions
 //
 // Every route needs the signed-in owner (a failed check answers 401). Nothing here is reachable by an agent, and
@@ -24,7 +26,7 @@
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Logger } from '../../../logger.js';
-import { BudgetError, type BudgetStore } from '../../../budget/budget-store.js';
+import { BudgetError, MAX_RULES_BYTES, type BudgetStore } from '../../../budget/budget-store.js';
 import type { NetWorthProjector } from '../../../budget/projection.js';
 import { assertSecret, type SessionStore } from '../session-auth.js';
 import { isUuid } from '../../../util/uuid.js';
@@ -33,7 +35,7 @@ import { ImportError, parseBankFile } from '../../../budget/import-parser.js';
 
 export interface BudgetRouteOptions {
   logger: Logger;
-  store: Pick<BudgetStore, 'listCategories' | 'createCategory' | 'updateCategory' | 'deleteCategory' | 'archiveCategory' | 'setMonthAmount' | 'setMonthAmounts' | 'plan' | 'planAll' | 'summary' | 'trend' | 'listTransactions' | 'categorise' | 'getRules' | 'putRules' | 'addTransactions'>;
+  store: Pick<BudgetStore, 'listCategories' | 'createCategory' | 'updateCategory' | 'deleteCategory' | 'archiveCategory' | 'setMonthAmount' | 'setMonthAmounts' | 'plan' | 'planAll' | 'summary' | 'trend' | 'listTransactions' | 'categorise' | 'approve' | 'getRules' | 'putRules' | 'addTransactions'>;
   /** Net worth month by month under the budget as it stands, shown beneath the whole-budget grid. */
   projector?: Pick<NetWorthProjector, 'through'>;
   webAppBootstrapSecret: string | undefined;
@@ -45,7 +47,8 @@ type Body = Record<string, unknown>;
 export async function budgetRoutes(app: FastifyInstance, options: BudgetRouteOptions): Promise<void> {
   const { logger, store, projector, webAppBootstrapSecret, sessions } = options;
   const RATE = { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } };
-  const RULES = { bodyLimit: 80 * 1024, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
+  // Room for the largest rules document once it is JSON-escaped.
+  const RULES = { bodyLimit: 2 * MAX_RULES_BYTES, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
   const owner = (request: Parameters<typeof assertSecret>[0], reply: FastifyReply): boolean => assertSecret(request, reply, webAppBootstrapSecret, sessions);
 
   const fail = (reply: FastifyReply, err: unknown) => {
@@ -197,6 +200,9 @@ export async function budgetRoutes(app: FastifyInstance, options: BudgetRouteOpt
     const categoryId = categoryIdOf(request.body);
     if (categoryId === undefined) return reply.status(400).send({ error: 'categoryId must be a category id, or null to clear it' });
     try {
+      if (categoryId !== null && request.body?.['remember'] === true) {
+        return noStore(reply).send({ ok: true, ...(await store.approve([{ id: request.params.id, categoryId, remember: true }])) });
+      }
       return noStore(reply).send({ ok: true, updated: await store.categorise([request.params.id], categoryId) });
     } catch (err) {
       return fail(reply, err);
@@ -211,6 +217,21 @@ export async function budgetRoutes(app: FastifyInstance, options: BudgetRouteOpt
     if (categoryId === undefined) return reply.status(400).send({ error: 'categoryId must be a category id, or null to clear it' });
     try {
       return noStore(reply).send({ ok: true, updated: await store.categorise(ids as string[], categoryId) });
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.post<{ Body: Body }>('/api/budget/transactions/approve', RATE, async (request, reply) => {
+    if (!owner(request, reply)) return reply;
+    const items = request.body?.['items'];
+    const good = (i: unknown): i is { id: string; categoryId: string; remember?: boolean } => {
+      const item = i as { id?: unknown; categoryId?: unknown } | null;
+      return typeof item?.id === 'string' && isUuid(item.id) && typeof item.categoryId === 'string' && isUuid(item.categoryId);
+    };
+    if (!Array.isArray(items) || !items.every(good)) return reply.status(400).send({ error: 'items must be a list of { id, categoryId, remember }' });
+    try {
+      return noStore(reply).send({ ok: true, ...(await store.approve(items.map(i => ({ id: i.id, categoryId: i.categoryId, remember: i.remember === true })))) });
     } catch (err) {
       return fail(reply, err);
     }

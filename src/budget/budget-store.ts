@@ -5,8 +5,11 @@
 // are stored and returned as plain strings and only ever rendered as text.
 
 import { createHash } from 'node:crypto';
-import * as yaml from 'js-yaml';
 import type { DbPool } from '../db/connection.js';
+import { MAX_RULES_BYTES, RulesError, directionOf, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, withPayeeRule } from './rules.js';
+import { applyRules, loadRules, openCategoryIds, readRulesText, renameCategoryInRules, writeRulesText, type Queryable } from './rule-store.js';
+
+export { MAX_RULES_BYTES } from './rules.js';
 
 export type CategorisedBy = 'rule' | 'agent_guess' | 'you';
 
@@ -62,6 +65,8 @@ export interface BudgetTransaction {
   source: CategorisedBy | null;
   ruleId: string | null;
   confidence: number | null;
+  /** Whether approving a category here should, by default, make a rule for the merchant. */
+  remember: boolean;
 }
 
 export interface NewTransaction {
@@ -134,7 +139,6 @@ export class BudgetError extends Error {
   }
 }
 
-export const MAX_RULES_BYTES = 64 * 1024;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const NEAR_FRACTION = 0.85;
@@ -210,6 +214,7 @@ function kindOf(v: unknown): CategoryKind {
 const toTxn = (r: TxnRow): BudgetTransaction => ({
   id: r.id, account: r.account, date: r.txn_date, payee: r.payee, description: r.description, amountCents: r.amount_cents,
   categoryId: r.category_id, source: r.source, ruleId: r.rule_id, confidence: r.confidence === null ? null : Number(r.confidence),
+  remember: !isGenericMerchant(merchantKey(r.payee || r.description)),
 });
 const TXN_COLUMNS = `id, account, to_char(txn_date, 'YYYY-MM-DD') AS txn_date, payee, description, amount_cents, category_id, source, rule_id, confidence`;
 
@@ -257,6 +262,9 @@ export class BudgetStore {
     if (input.rollover !== undefined) { args.push(input.rollover === true); sets.push(`rollover = $${args.length}`); }
     if (input.kind !== undefined) { args.push(kindOf(input.kind)); sets.push(`kind = $${args.length}`); }
     if (sets.length === 0) throw new BudgetError('Nothing to change');
+    // The name before a rename, so its rules can follow.
+    const before = input.name === undefined ? undefined
+      : (await this.pool.query<{ name: string }>('SELECT name FROM budget_categories WHERE id = $1 AND archived_at IS NULL', [id])).rows[0]?.name;
     try {
       const { rows } = await this.pool.query<CategoryRow>(
         `UPDATE budget_categories SET ${sets.join(', ')}, updated_at = now() WHERE id = $1 AND archived_at IS NULL
@@ -264,7 +272,9 @@ export class BudgetStore {
         args,
       );
       if (!rows[0]) throw new BudgetError('No such category', 'not_found');
-      return toCategory(rows[0]);
+      const category = toCategory(rows[0]);
+      if (before !== undefined && before !== category.name) await renameCategoryInRules(this.pool, before, category.name);
+      return category;
     } catch (err) {
       throw this.nameConflict(err);
     }
@@ -398,11 +408,18 @@ export class BudgetStore {
 
   // -- transactions ----------------------------------------------------------------------------------------------
 
-  /** Adds transactions, skipping any already stored. Returns how many were added and how many were duplicates. */
+  /**
+   * Adds transactions, skipping any already stored; one without a category takes its rule's, if a rule matches.
+   * Returns how many were added and how many were duplicates.
+   */
   async addTransactions(items: NewTransaction[]): Promise<{ added: number; duplicates: number }> {
     let added = 0;
-    for (const t of items) {
+    const [rules, open] = items.length ? await Promise.all([loadRules(this.pool), openCategoryIds(this.pool)]) : [[], new Map<string, string>()];
+    for (let t of items) {
       if (!DAY.test(t.date) || !isInt(t.amountCents) || !text(t.account, 60)) throw new BudgetError('A transaction needs an account, a YYYY-MM-DD date and whole cents');
+      const rule = t.categoryId ? undefined : matchRule(rules, merchantKey(text(t.payee, 200) || text(t.description, 500)), t.amountCents);
+      const ruled = rule && open.get(rule.category.toLowerCase());
+      if (rule && ruled) t = { ...t, categoryId: ruled, source: 'rule', ruleId: ruleLabel(rule) };
       const res = await this.pool.query(
         `INSERT INTO budget_transactions (account, txn_date, payee, description, amount_cents, category_id, source, rule_id, confidence, fingerprint)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (fingerprint) DO NOTHING`,
@@ -537,23 +554,86 @@ export class BudgetStore {
   // -- rules (one YAML document) ---------------------------------------------------------------------------------
 
   async getRules(): Promise<{ yaml: string; updatedAt: string | null }> {
-    const { rows } = await this.pool.query<{ yaml: string; updated_at: Date }>(`SELECT yaml, updated_at FROM budget_rules WHERE id = 1`);
-    return rows[0] ? { yaml: rows[0].yaml, updatedAt: rows[0].updated_at.toISOString() } : { yaml: '', updatedAt: null };
+    const stored = await readRulesText(this.pool);
+    return { yaml: stored.yaml, updatedAt: stored.updatedAt?.toISOString() ?? null };
   }
 
-  async putRules(source: unknown): Promise<{ updatedAt: string }> {
+  /** Saves the owner's rules and applies them. `changed` is how many transactions they re-categorised. */
+  async putRules(source: unknown): Promise<{ updatedAt: string; changed: number }> {
     if (typeof source !== 'string') throw new BudgetError('yaml must be text');
-    if (Buffer.byteLength(source) > MAX_RULES_BYTES) throw new BudgetError('The rules are larger than 64 KB');
+    if (Buffer.byteLength(source) > MAX_RULES_BYTES) throw new BudgetError(`The rules are larger than ${MAX_RULES_BYTES / 1024} KB`);
     try {
-      yaml.load(source);
+      parseRules(source);
     } catch (err) {
-      // Only the parser's own short reason is shown; nothing from the file is logged.
-      throw new BudgetError(`The rules are not valid YAML: ${(err as { reason?: string }).reason ?? 'syntax error'}`);
+      if (err instanceof RulesError) throw new BudgetError(err.message);
+      throw err;
     }
-    const { rows } = await this.pool.query<{ updated_at: Date }>(
-      `INSERT INTO budget_rules (id, yaml) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET yaml = EXCLUDED.yaml, updated_at = now() RETURNING updated_at`,
-      [source],
-    );
-    return { updatedAt: rows[0]!.updated_at.toISOString() };
+    return this.inTransaction(async db => {
+      const updatedAt = await writeRulesText(db, source);
+      return { updatedAt: updatedAt.toISOString(), changed: await applyRules(db) };
+    });
+  }
+
+  /**
+   * The owner's approval of categories, one per transaction. With `remember`, the choice becomes a rule for the
+   * merchant, which then applies to its other transactions the owner has not chosen for. All of it, or none.
+   * `alsoChanged` counts those others; `notRemembered` those asked to be remembered that could not be.
+   */
+  async approve(items: Array<{ id: string; categoryId: string; remember: boolean }>): Promise<{ updated: number; alsoChanged: number; notRemembered: number }> {
+    if (items.length === 0 || items.length > 500) throw new BudgetError('Choose between 1 and 500 transactions');
+    return this.inTransaction(async db => {
+      const { rows: categories } = await db.query<{ id: string; name: string }>(
+        'SELECT id, name FROM budget_categories WHERE id = ANY($1::uuid[]) AND archived_at IS NULL', [items.map(i => i.categoryId)]);
+      const names = new Map(categories.map(c => [c.id, c.name]));
+      const stored = await readRulesText(db, true);
+      let rules = stored.yaml;
+      const merchants = new Set<string>();
+      let notRemembered = 0;
+      for (const item of items) {
+        const name = names.get(item.categoryId);
+        if (name === undefined) throw new BudgetError('No such category', 'not_found');
+        const done = await db.query<{ payee: string; description: string; amount_cents: number }>(
+          `UPDATE budget_transactions SET category_id = $2, source = 'you', rule_id = NULL, confidence = NULL WHERE id = $1
+           RETURNING payee, description, amount_cents`, [item.id, item.categoryId]);
+        const t = done.rows[0];
+        if (!t) throw new BudgetError('No such transaction', 'not_found');
+        if (!item.remember) continue;
+        const key = merchantKey(t.payee || t.description);
+        try {
+          if (!key) throw new RulesError('no merchant name');
+          const next = withPayeeRule(rules, key, directionOf(t.amount_cents), name);
+          if (Buffer.byteLength(next) > MAX_RULES_BYTES) throw new RulesError('full');
+          rules = next;
+          merchants.add(key);
+        } catch (err) {
+          // The category is still saved; the owner is told the rule was not.
+          if (!(err instanceof RulesError)) throw err;
+          notRemembered += 1;
+        }
+      }
+      let alsoChanged = 0;
+      if (merchants.size > 0) {
+        await writeRulesText(db, rules);
+        alsoChanged = await applyRules(db, merchants);
+      }
+      return { updated: items.length, alsoChanged, notRemembered };
+    });
+  }
+
+  private async inTransaction<T>(work: (db: Queryable) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // One writer of the rules at a time, even before there is a row to lock.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('budget_rules'))`);
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw archivedConflict(err);
+    } finally {
+      client.release();
+    }
   }
 }

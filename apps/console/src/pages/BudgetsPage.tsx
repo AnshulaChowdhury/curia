@@ -5,8 +5,8 @@ import { PlanGrid } from './PlanGrid.js';
 import { LabelSelect } from './LabelSelect.js';
 import { budgetClient, type BudgetLoad, type ReconcileData } from './budget-data.js';
 import {
-  currentMonth, isMonth, formatCents, centsToDollarInput, shiftMonth, validateDraft, KIND_LABEL,
-  type BudgetCategory, type CategoryDraft, type CategoryKind,
+  approvalNotice, currentMonth, isMonth, formatCents, centsToDollarInput, shiftMonth, validateDraft, KIND_LABEL,
+  type Approval, type BudgetCategory, type CategoryDraft, type CategoryKind,
 } from './budget-utils.js';
 
 const EMPTY: CategoryDraft = { name: '', kind: 'expense', amount: '', rollover: false };
@@ -47,12 +47,14 @@ export default function BudgetsPage() {
   const [month, setMonth] = useState(() => monthFromSearch(window.location.search));
   const [busy, setBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [allMonths, setAllMonths] = useState(false);
   /** The last month asked for in the grid, when later than the budget already reaches. */
   const [through, setThrough] = useState<string | null>(null);
   /** Grid edits not yet saved. */
   const [saving, setSaving] = useState(0);
-  const wanted = useRef({ month, through });
-  wanted.current = { month, through };
+  const wanted = useRef({ month, through, allMonths });
+  wanted.current = { month, through, allMonths };
   const asked = useRef(0);
   // Grid edits are saved one after another, in the order made.
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -66,11 +68,11 @@ export default function BudgetsPage() {
   // Only the latest answer is applied. The budgets stay put while another month loads.
   const refresh = useCallback(async () => {
     const mine = ++asked.current;
-    const result = await budgetClient.loadBudgets(wanted.current.month, currentMonth(), wanted.current.through);
+    const result = await budgetClient.loadBudgets(wanted.current.month, currentMonth(), wanted.current.through, wanted.current.allMonths);
     if (asked.current === mine) setLoad(result);
   }, []);
-  useEffect(() => { setReviewError(null); }, [month]);
-  useEffect(() => { void refresh(); }, [month, through, refresh]);
+  useEffect(() => { setReviewError(null); setReviewNotice(null); }, [month, allMonths]);
+  useEffect(() => { void refresh(); }, [month, through, allMonths, refresh]);
 
   // A link naming a month is about categorising it, which sits below the budget grid.
   const loaded = load?.state === 'ok';
@@ -128,11 +130,12 @@ export default function BudgetsPage() {
     await refresh();
   }
 
-  async function categorise(id: string, categoryId: string) {
+  async function approve(items: Approval[]) {
     setBusy(true);
     setReviewError(null);
+    setReviewNotice(null);
     try {
-      await budgetClient.categorise(id, categoryId);
+      setReviewNotice(approvalNotice(await budgetClient.approve(items)));
       await refresh();
     } catch (err) {
       console.error('budget categorise failed', err);
@@ -172,8 +175,9 @@ export default function BudgetsPage() {
           {message && <p className="bud-hint" role="status">{message}</p>}
 
           <div ref={reconcile}>
-            <ReconcileSection month={month} data={data.month === month ? data : null} busy={busy} error={reviewError}
-              onMonth={setMonth} onCategorise={(id, c) => void categorise(id, c)} />
+            <ReconcileSection month={month} allMonths={allMonths} busy={busy} error={reviewError} notice={reviewNotice}
+              data={data.month === month && data.allMonths === allMonths ? data : null} onMonth={setMonth} onAllMonths={setAllMonths}
+              onCategorise={(id, categoryId, remember) => void approve([{ id, categoryId, remember }])} onApprove={items => void approve(items)} />
           </div>
 
           <form className="dash-card" onSubmit={e => void submit(e)} noValidate aria-labelledby="bud-form-h">

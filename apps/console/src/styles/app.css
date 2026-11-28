@@ -4372,6 +4372,21 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-action a { font-size: 12px; color: var(--app-fg-muted); }
 .bud-action a:hover { color: var(--app-fg); }
 .bud-review-scroll { max-height: 420px; overflow: auto; }
+.bud-review-when { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bud-remember { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--app-fg-muted); white-space: nowrap; }
+.bud-approve-all { align-self: flex-start; margin-bottom: 8px; }
+/* On a phone each transaction stacks: date and amount, then the payee, then the choice, with nothing off to the side. */
+@media (max-width: 640px) {
+  .bud-review thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bud-review, .bud-review tbody { display: block; }
+  .bud-review tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--app-border-soft); }
+  .bud-table.bud-review td { padding: 0; border: 0; }
+  .bud-review td:nth-child(1) { grid-area: 1 / 1; }
+  .bud-review td:nth-child(3) { grid-area: 1 / 2; }
+  .bud-review td:nth-child(2) { grid-column: 1 / -1; }
+  .bud-review td:nth-child(4) { grid-column: 1 / -1; }
+}
+.bud-body textarea.bud-rules { width: 100%; min-height: 380px; height: auto; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; resize: vertical; box-sizing: border-box; white-space: pre; overflow: auto; }
 .bud-networth { display: flex; flex-direction: column; gap: 14px; }
 .bud-body .dash-card-head { flex-wrap: wrap; }
 .bud-section-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }

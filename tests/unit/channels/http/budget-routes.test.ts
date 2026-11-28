@@ -14,7 +14,7 @@ async function app(over: Record<string, unknown> = {}, projector?: { through: (l
   const store = {
     listCategories: vi.fn(async () => []), createCategory: vi.fn(async () => ({ id: ID })), updateCategory: vi.fn(async () => ({ id: ID })),
     deleteCategory: vi.fn(async () => undefined), setMonthAmount: vi.fn(async () => undefined), setMonthAmounts: vi.fn(async () => undefined), planAll: vi.fn(async () => ({ months: ['2031-03', '2031-04'], categories: [], truncated: false })), plan: vi.fn(async (from: string, months?: number) => ({ from, months })), archiveCategory: vi.fn(async () => ({ id: ID })), trend: vi.fn(async (asOf: string) => ({ asOf })), summary: vi.fn(async (month: string) => ({ month })), listTransactions: vi.fn(async () => []),
-    categorise: vi.fn(async () => 1), getRules: vi.fn(async () => ({ yaml: '', updatedAt: null })), putRules: vi.fn(async () => ({ updatedAt: 'x' })), addTransactions: vi.fn(async (items: unknown[]) => ({ added: items.length, duplicates: 0 })), ...over,
+    categorise: vi.fn(async () => 1), approve: vi.fn(async () => ({ updated: 1, alsoChanged: 2, notRemembered: 0 })), getRules: vi.fn(async () => ({ yaml: '', updatedAt: null })), putRules: vi.fn(async () => ({ updatedAt: 'x' })), addTransactions: vi.fn(async (items: unknown[]) => ({ added: items.length, duplicates: 0 })), ...over,
   };
   const a = Fastify();
   await a.register(budgetRoutes, { logger, store: store as never, projector: projector as never, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore });
@@ -28,7 +28,7 @@ describe('/api/budget', () => {
       ['GET', '/api/budget/categories'], ['POST', '/api/budget/categories'], ['PATCH', `/api/budget/categories/${ID}`],
       ['DELETE', `/api/budget/categories/${ID}`], ['POST', `/api/budget/categories/${ID}/archive`], ['GET', '/api/budget/summary'], ['GET', '/api/budget/trend'], ['GET', '/api/budget/transactions'],
       ['PATCH', `/api/budget/transactions/${ID}`], ['POST', '/api/budget/transactions/bulk-categorise'],
-      ['GET', '/api/budget/rules'], ['PUT', '/api/budget/rules'], ['POST', '/api/budget/imports'],
+      ['POST', '/api/budget/transactions/approve'], ['GET', '/api/budget/rules'], ['PUT', '/api/budget/rules'], ['POST', '/api/budget/imports'],
       ['GET', '/api/budget/plan'], ['GET', '/api/budget/plan?all=1'], ['PUT', `/api/budget/categories/${ID}/months/2031-03`], ['PUT', `/api/budget/categories/${ID}/months`],
     ] as const) {
       expect((await a.inject({ method, url, payload: {} })).statusCode, `${method} ${url}`).toBe(401);
@@ -79,6 +79,25 @@ describe('/api/budget', () => {
     expect(store.setMonthAmounts).not.toHaveBeenCalled();
     expect((await a.inject({ method: 'PUT', url, headers: auth, payload: { months: ['2031-04', '2031-05'], cents: 5 } })).statusCode).toBe(200);
     expect(store.setMonthAmounts).toHaveBeenCalledWith(ID, ['2031-04', '2031-05'], 5);
+  });
+
+  it('remembers a category only when asked, and approves several at once', async () => {
+    const { a, store } = await app();
+    const url = `/api/budget/transactions/${ID}`;
+    await a.inject({ method: 'PATCH', url, headers: auth, payload: { categoryId: ID } });
+    expect(store.approve).not.toHaveBeenCalled();
+    expect((await a.inject({ method: 'PATCH', url, headers: auth, payload: { categoryId: ID, remember: true } })).json()).toMatchObject({ ok: true, alsoChanged: 2 });
+    expect(store.approve).toHaveBeenLastCalledWith([{ id: ID, categoryId: ID, remember: true }]);
+    await a.inject({ method: 'PATCH', url, headers: auth, payload: { categoryId: null, remember: true } });
+    expect(store.categorise).toHaveBeenLastCalledWith([ID], null);
+
+    const many = '/api/budget/transactions/approve';
+    expect((await a.inject({ method: 'POST', url: many, headers: auth, payload: { items: [{ id: ID, categoryId: ID }] } })).statusCode).toBe(200);
+    expect(store.approve).toHaveBeenLastCalledWith([{ id: ID, categoryId: ID, remember: false }]);
+    for (const items of [undefined, 'all', [{ id: 'x', categoryId: ID }], [{ id: ID, categoryId: null }], [null]]) {
+      expect((await a.inject({ method: 'POST', url: many, headers: auth, payload: { items } })).statusCode, JSON.stringify(items)).toBe(400);
+    }
+    expect(store.approve).toHaveBeenCalledTimes(2);
   });
 
   it('returns the history as of the date asked', async () => {

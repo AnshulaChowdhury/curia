@@ -6,6 +6,7 @@
 
 import type { DbPool } from '../db/connection.js';
 import { BudgetError, CATEGORY_KINDS, type CategoryKind } from './budget-store.js';
+import { renameCategoryInRules } from './rule-store.js';
 import type { Projection } from './projection.js';
 
 export const MAX_PROPOSED_CATEGORIES = 100;
@@ -238,6 +239,7 @@ export class ProposalStore {
             continue;
           }
           await client.query('UPDATE budget_categories SET name = $2, kind = $3, updated_at = now() WHERE id = $1', [now.id, row.name, row.kind]);
+          if (row.name !== now.name) await renameCategoryInRules(client, now.name, row.name);
           done.updated += 1;
         }
         for (const a of set) {

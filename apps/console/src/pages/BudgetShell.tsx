@@ -6,12 +6,13 @@ import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
 import type { BudgetLoad } from './budget-data.js';
 
-const TABS: Array<{ to: '/budget' | '/budget/budgets'; label: string }> = [
+const TABS: Array<{ to: '/budget' | '/budget/budgets' | '/budget/rules'; label: string }> = [
   { to: '/budget', label: 'Overview' },
   { to: '/budget/budgets', label: 'Budgets' },
+  { to: '/budget/rules', label: 'Rules' },
 ];
 
-/** Layout shared by the budget pages: sidebar, topbar, and a tab bar. Transactions and Rules join the tabs later; importing lives on the overview. */
+/** Layout shared by the budget pages: sidebar, topbar, and a tab bar. Transactions joins the tabs later; importing lives on the overview. */
 export function BudgetShell({ active, children, wide = false }: { active: string; children: ReactNode; wide?: boolean }) {
   const [theme, setTheme] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);

@@ -1,0 +1,126 @@
+// @vitest-environment happy-dom
+// Approving categories and editing the rules, used as a person uses them.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { act, type ReactElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { RulesEditor, type RulesClient } from './BudgetRulesPage.js';
+import { ReconcileSection, ReviewList } from './ReconcilePanel.js';
+import { createBudgetClient } from './budget-data.js';
+import { approvalNotice, type BudgetCategory, type BudgetTxn } from './budget-utils.js';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const category = (id: string, name: string): BudgetCategory => ({ id, name, kind: 'expense', monthlyCents: null, rollover: false, archived: false, transactionCount: 0 });
+const categories = [category('food', 'Food'), category('fun', 'Fun')];
+const txn = (id: string, over: Partial<BudgetTxn> = {}): BudgetTxn =>
+  ({ id, account: 'Card', date: '2031-03-02', payee: `Invented ${id}`, description: '', amountCents: -100, categoryId: null, source: null, remember: true, ...over });
+
+let root: Root | null = null;
+afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; });
+async function show(element: ReactElement) {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => { root!.render(element); });
+  const box = (label: string) => host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  const click = (el: HTMLElement) => act(async () => { el.click(); });
+  const button = (text: string) => [...host.querySelectorAll('button')].find(b => b.textContent === text)!;
+  const choose = (label: string, value: string) => act(async () => {
+    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  return { host, box, click, button, choose };
+}
+
+describe('ReviewList', () => {
+  it('remembers by default what the server offers, and what the owner ticks or unticks', async () => {
+    const onCategorise = vi.fn();
+    const { box, click, choose } = await show(<ReviewList busy={false} categories={categories} onCategorise={onCategorise}
+      txns={[txn('Shop'), txn('Transfer', { remember: false })]} />);
+    expect([box('Remember the category for Invented Shop').checked, box('Remember the category for Invented Transfer').checked]).toEqual([true, false]);
+    await choose('Category for Invented Shop on 2031-03-02', 'food');
+    await click(box('Remember the category for Invented Shop'));
+    await choose('Category for Invented Shop on 2031-03-02', 'fun');
+    await choose('Category for Invented Transfer on 2031-03-02', 'fun');
+    expect(onCategorise.mock.calls).toEqual([['Shop', 'food', true], ['Shop', 'fun', false], ['Transfer', 'fun', false]]);
+  });
+
+  it('approves every guess shown at once, each with its own choice to remember', async () => {
+    const onApprove = vi.fn();
+    const { box, click, button } = await show(<ReviewList busy={false} categories={categories} onCategorise={() => {}} onApprove={onApprove}
+      txns={[txn('A', { source: 'agent_guess', categoryId: 'food' }), txn('B', { source: 'agent_guess', categoryId: 'fun' }), txn('C')]} />);
+    await click(box('Remember the category for Invented B'));
+    await click(button('Approve all 2 guesses shown'));
+    expect(onApprove).toHaveBeenCalledWith([{ id: 'A', categoryId: 'food', remember: true }, { id: 'B', categoryId: 'fun', remember: false }]);
+  });
+});
+
+describe('ReconcileSection', () => {
+  it('switches to every month, where no month is picked, and shows what an approval also did', async () => {
+    const onAllMonths = vi.fn();
+    const props = { month: '2031-03', data: { categories, review: [] }, busy: false, error: null, onMonth: () => {}, onAllMonths, onCategorise: () => {} };
+    const { host, click } = await show(<ReconcileSection {...props} notice="Also categorised 2 other transactions by the same rule." />);
+    expect(host.textContent).toContain('Also categorised 2');
+    await click(host.querySelector<HTMLInputElement>('.bud-review-when input[type="checkbox"]')!);
+    expect(onAllMonths).toHaveBeenCalledWith(true);
+    await act(async () => { root!.render(<ReconcileSection {...props} allMonths />); });
+    expect(host.querySelector('input[type="month"]')).toBeNull();
+    expect(host.textContent).toContain('Nothing to categorise.');
+  });
+});
+
+describe('approvalNotice', () => {
+  it('says only what happened beyond the click', () => {
+    expect(approvalNotice({ alsoChanged: 0, notRemembered: 0 })).toBeNull();
+    expect(approvalNotice({ alsoChanged: 1, notRemembered: 0 })).toBe('Also categorised 1 other transaction by the same rule.');
+    expect(approvalNotice({ alsoChanged: 0, notRemembered: 2 })).toContain('2 could not be remembered');
+  });
+});
+
+describe('RulesEditor', () => {
+  const client = (over: Partial<RulesClient> = {}): RulesClient => ({
+    loadRules: vi.fn(async () => ({ state: 'ok' as const, data: { yaml: 'rules: []\n' } })), saveRules: vi.fn(async () => ({ changed: 3 })), ...over,
+  });
+  const type = (box: HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, value);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  it('shows the stored rules, saves an edit and says what it changed', async () => {
+    const c = client();
+    const { host, click, button } = await show(<RulesEditor client={c} />);
+    const box = host.querySelector('textarea')!;
+    expect(box.value).toBe('rules: []\n');
+    expect(button('Save rules').disabled).toBe(true);
+    await type(box, 'rules:\n');
+    await click(button('Save rules'));
+    expect(c.saveRules).toHaveBeenCalledWith('rules:\n');
+    expect(host.textContent).toContain('Saved. 3 transactions re-categorised.');
+    expect(button('Save rules').disabled).toBe(true);
+  });
+
+  it('keeps what was typed when the rules are refused, and can put the saved text back', async () => {
+    const { host, click, button } = await show(<RulesEditor client={client({ saveRules: vi.fn(async () => { throw new Error('Rule 1: needs a "category" name'); }) })} />);
+    await type(host.querySelector('textarea')!, 'rules:\n  - match: x\n');
+    await click(button('Save rules'));
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Rule 1: needs a "category" name');
+    expect(host.querySelector('textarea')!.value).toContain('match: x');
+    await click(button('Undo changes'));
+    expect(host.querySelector('textarea')!.value).toBe('rules: []\n');
+  });
+});
+
+describe('budget client, approvals', () => {
+  it('asks for every month, approves several and saves rules', async () => {
+    const seen: string[] = [];
+    const c = createBudgetClient(async (path, init) => { seen.push(`${init?.method} ${path} ${String(init?.body ?? '')}`.trim()); return new Response(JSON.stringify({ categories: [], transactions: [], labels: [] })); });
+    await c.loadBudgets('2031-03', '2031-03', null, true);
+    expect(seen).toContain('GET /api/budget/transactions?needsReview=true&limit=500');
+    seen.length = 0;
+    await c.approve([{ id: 't', categoryId: 'food', remember: true }]);
+    await c.saveRules('rules: []');
+    expect(seen).toEqual([
+      'POST /api/budget/transactions/approve {"items":[{"id":"t","categoryId":"food","remember":true}]}',
+      'PUT /api/budget/rules {"yaml":"rules: []"}',
+    ]);
+  });
+});
