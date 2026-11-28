@@ -14,6 +14,8 @@ import { loadedAsChatPage, useChatSheet } from './chat/useChatSheet.js';
 import { AttachButton, SheetBar, SheetSide } from './chat/ChatSheet.js';
 import { isApproval, useBudgetProposal } from './chat/useBudgetProposal.js';
 import { ProposalCard } from './chat/ProposalCard.js';
+import { useRuleProposal } from './chat/useRuleProposal.js';
+import { RuleProposalCard } from './chat/RuleProposalCard.js';
 
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
@@ -28,8 +30,13 @@ export default function ChatPage() {
   useHandedOffQuestion(send);
   // Looked up when the work ends, not when the message box unlocks: a slow turn does those at different times.
   const changes = useBudgetProposal(conversationId, work !== null);
-  // "yes" while a proposal is on screen approves it here, without going through the assistant.
-  const say = (text: string) => { if (changes.proposal && isApproval(text)) void changes.apply(); else send(text); };
+  const rules = useRuleProposal(conversationId, work !== null);
+  // "yes" while one proposal is on screen approves it here, without going through the assistant. With two on screen it
+  // would be a guess which was meant, so the assistant gets it.
+  const say = (text: string) => {
+    const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : [])];
+    if (waiting.length === 1 && isApproval(text)) void waiting[0]!(); else send(text);
+  };
 
   useEffect(() => {
     if (mobileOpen) {
@@ -61,6 +68,8 @@ export default function ChatPage() {
                 <ProposalCard proposal={changes.proposal} projection={changes.projection} onType={changes.retype} outcome={changes.outcome} error={changes.error} busy={changes.busy}
                   invalid={changes.invalid} onEdit={changes.edit} onBad={changes.markCell}
                   onApply={() => void changes.apply()} onDiscard={() => void changes.discard()} onDismiss={changes.dismiss} />
+                <RuleProposalCard proposal={rules.proposal} outcome={rules.outcome} error={rules.error} busy={rules.busy}
+                  onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
                 <SheetBar sheet={attachment.sheet} ready={framing} open={sheetOpen} busy={attachment.busy} error={attachment.error}
                   hint={askedToAttach} onToggle={() => setSheetOpen(o => !o)} onDetach={() => void attachment.detach()} />
                 <ChatComposer disabled={sending} onSend={say}

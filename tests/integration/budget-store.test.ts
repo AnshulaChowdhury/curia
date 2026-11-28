@@ -5,6 +5,7 @@ import { BudgetError, BudgetStore } from '../../src/budget/budget-store.js';
 import { LabelStore } from '../../src/budget/label-store.js';
 import { ProposalStore } from '../../src/budget/proposal-store.js';
 import { BudgetCategoriser } from '../../src/budget/categoriser.js';
+import { RuleProposalStore } from '../../src/budget/rule-proposals.js';
 import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
@@ -26,6 +27,7 @@ describeIf('budget store', () => {
     await pool.query(`DELETE FROM budget_categories WHERE name LIKE 'T-%'`);   // after their transactions: the key restricts
     await pool.query(`DELETE FROM budget_rules`);
     await pool.query(`DELETE FROM budget_labels WHERE name ILIKE 'T-S%'`);
+    await pool.query(`DELETE FROM budget_rule_proposals WHERE conversation_id LIKE 't-rulep%'`);
   };
   beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL });
@@ -464,6 +466,91 @@ describeIf('budget store', () => {
     }
     const { rows } = await pool.query<{ asked: boolean }>(`SELECT ai_asked_at IS NOT NULL AS asked FROM budget_transactions WHERE payee = 'Zzai Later -> T-Food'`);
     expect(rows).toEqual([{ asked: false }]);
+  });
+
+  // -- rules proposed by the assistant --------------------------------------------------------------------------
+  // Payees start "Zzprop"; every reading is narrowed to them.
+
+  const assistant = () => new RuleProposalStore(pool);
+  const shop = async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const fun = await store.createCategory({ name: 'T-Fun' });
+    await store.addTransactions([
+      bought('Zzprop Grocer 1001', { amountCents: -1000 }), bought('Zzprop Grocer 1002', { amountCents: -2000 }),
+      bought('Zzprop Cinema', { amountCents: -1500 }), bought('Zzprop Cinema', { amountCents: -1600, date: '2031-03-11' }),
+      bought('Zzprop e-Transfer', { amountCents: -5000 }),
+    ]);
+    await store.categorise([(await store.listTransactions({ month: '2031-03', limit: 500 })).find(r => r.amountCents === -1500)!.id], fun.id);
+    return { food, fun };
+  };
+  const rulePlan = [{ payee: 'Zzprop Grocer', direction: 'out', category: 't-food' }, { contains: 'zzprop cinema', category: 'T-Fun' }];
+
+  it('reads the merchants no rule covers, with what the owner chose for them', async () => {
+    await shop();
+    const read = await assistant().read({ search: 'zzprop' });
+    expect(read.merchants.map(m => [m.payee, m.direction, m.transactions, m.total, m.ownerChose, m.generic])).toEqual([
+      ['zzprop cinema', 'out', 2, -31, 'T-Fun', false], ['zzprop grocer', 'out', 2, -30, null, false], ['zzprop e-transfer', 'out', 1, -50, null, true],
+    ]);
+    expect(read.more).toBe(0);
+    expect(read.categories).toContainEqual({ name: 'T-Food', type: 'expense' });
+    await store.putRules('rules:\n  - match: zzprop grocer\n    category: T-Food\n');
+    expect((await assistant().read({ search: 'zzprop', offset: 1 })).merchants.map(m => m.payee)).toEqual(['zzprop e-transfer']);
+    await pool.query(`UPDATE budget_rules SET yaml = 'rules: nonsense'`);
+    expect(await assistant().read({ search: 'zzprop' })).toMatchObject({ problem: '"rules" must be a list', rules: [] });
+  });
+
+  it('proposes changes without making them, saying what each would affect, then applies them all', async () => {
+    await shop();
+    const proposal = await assistant().propose('t-rulep-1', rulePlan);
+    expect(proposal.changes).toEqual([
+      { action: 'add', match: { payee: 'zzprop grocer', direction: 'out' }, category: 'T-Food', was: null, affects: 2 },
+      // The one the owner chose is not counted: a rule never changes it.
+      { action: 'add', match: { contains: 'zzprop cinema' }, category: 'T-Fun', was: null, affects: 1 },
+    ]);
+    expect((await store.getRules()).yaml).toBe('');
+    expect((await assistant().pending('t-rulep-1'))!.id).toBe(proposal.id);
+    expect(await assistant().pending('t-rulep-other')).toBeNull();
+    await expect(assistant().apply(proposal.id, 't-rulep-other')).rejects.toMatchObject({ kind: 'conflict' });
+
+    expect(await assistant().apply(proposal.id, 't-rulep-1')).toEqual({ rules: 2, changed: 3 });
+    expect((await assistant().read({ search: 'zzprop' })).merchants.map(m => m.payee)).toEqual(['zzprop e-transfer']);
+    await expect(assistant().apply(proposal.id, 't-rulep-1')).rejects.toMatchObject({ kind: 'conflict' });
+
+    const next = await assistant().propose('t-rulep-1', [{ payee: 'zzprop grocer', direction: 'out', category: 'T-Fun' }, { contains: 'zzprop cinema', remove: true }, { contains: 'zzprop cinema', direction: 'in', category: 'T-Fun' }]);
+    expect(next.changes.map(c => [c.action, c.category, c.was, c.affects])).toEqual([['change', 'T-Fun', 'T-Food', 2], ['remove', null, 'T-Fun', 1], ['add', 'T-Fun', null, 0]]);
+    expect(await assistant().apply(next.id, 't-rulep-1')).toEqual({ rules: 3, changed: 3 });
+  });
+
+  it('refuses a proposal that names nothing real or says nothing new', async () => {
+    await shop();
+    await store.putRules('rules:\n  - match: { payee: zzprop grocer }\n    category: T-Food\n');
+    const refused: Array<[unknown, RegExp]> = [
+      [[], /at least one/], ['rules', /at least one/], [[{ category: 'T-Food' }], /either "payee" or "contains"/],
+      [[{ contains: 'ab', category: 'T-Food' }], /three characters/], [[{ payee: 'x y', direction: 'up', category: 'T-Food' }], /"in" or "out"/],
+      [[{ payee: 'x y' }], /needs a category/], [[{ payee: 'x y', category: 'T-Missing' }], /no open category/],
+      [[{ payee: 'x y', remove: true }], /no rule for/], [[{ payee: 'zzprop grocer', category: 't-food' }], /already say this/],
+      [[{ payee: 'x y', category: 'T-Food' }, { payee: 'X Y 123', category: 'T-Fun' }], /appears twice/],
+    ];
+    for (const [rules, why] of refused) await expect(assistant().propose('t-rulep-2', rules), JSON.stringify(rules)).rejects.toThrow(why);
+    expect(await assistant().pending('t-rulep-2')).toBeNull();
+  });
+
+  it('applies nothing when a rule or its category has changed since, and keeps one proposal per chat', async () => {
+    const { fun } = await shop();
+    const first = await assistant().propose('t-rulep-3', rulePlan);
+    const second = await assistant().propose('t-rulep-3', rulePlan);
+    await expect(assistant().apply(first.id, 't-rulep-3')).rejects.toMatchObject({ kind: 'conflict' });
+    await store.putRules('rules:\n  - match: { payee: zzprop grocer, direction: out }\n    category: T-Fun\n');
+    await expect(assistant().apply(second.id, 't-rulep-3')).rejects.toThrow('changed since this was proposed');
+    expect((await store.getRules()).yaml).not.toContain('zzprop cinema');
+
+    await store.putRules('');
+    const third = await assistant().propose('t-rulep-3', rulePlan);
+    await store.archiveCategory(fun.id);
+    await expect(assistant().apply(third.id, 't-rulep-3')).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await store.getRules()).yaml).toBe('');
+    await assistant().discard(third.id, 't-rulep-3');
+    await expect(assistant().discard(third.id, 't-rulep-3')).rejects.toMatchObject({ kind: 'conflict' });
   });
 });
 

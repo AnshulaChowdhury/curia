@@ -31,6 +31,8 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Rules assistant** — budget agent proposes categorisation rules beside the Rules page.
+- **`budget-rules-read`, `budget-rules-propose`** — read rules and propose changes for approval.
 - **Categorize tab** — own tab, with AI category suggestions that you approve.
 - **Budget rules** — approved categories become YAML rules, applied automatically; Rules tab.
 - **Budget labels** — tag accounts and categories; filter the budget grid by label.
