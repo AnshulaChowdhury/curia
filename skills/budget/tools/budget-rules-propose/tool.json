@@ -1,0 +1,27 @@
+{
+  "name": "budget-rules-propose",
+  "description": "Show the owner proposed categorisation rules, as a card in the web chat they asked from. CHANGES NOTHING: the owner must reply \"yes\" or press Apply on the card. Replaces any rule proposal still waiting in that chat, so send every change in one call. Use `payee` (a merchant exactly as budget-rules-read names it) for one merchant, `contains` only for words that safely mean one category. Use only category names that exist. Do not make rules for generic descriptions (transfers, cheques, withdrawals, payments) unless the owner says what they are.",
+  "version": "0.1.0",
+  "sensitivity": "normal",
+  "action_risk": "low",
+  "inputs": {
+    "rules": "object[] (each { payee or contains, direction?: in|out, category: an existing category name, or remove: true to delete that rule })"
+  },
+  "outputs": {
+    "proposed": "boolean",
+    "status": "string",
+    "toAdd": "number",
+    "toChange": "number",
+    "toRemove": "number",
+    "transactionsAffected": "number"
+  },
+  "permissions": [],
+  "secrets": [],
+  "timeout": 30000,
+  "capabilities": [
+    "budgetRuleAssistant"
+  ],
+  "allowed_callers": [
+    "budget"
+  ]
+}

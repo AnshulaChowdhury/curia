@@ -114,6 +114,27 @@ export function withPayeeRule(source: string, payee: string, direction: Directio
   return write({ ...doc, rules: list });
 }
 
+/** Which merchants a rule is about: what identifies it. */
+export interface RuleMatch { payee?: string; contains?: string; direction?: Direction }
+
+export const sameMatch = (a: RuleMatch, b: RuleMatch): boolean => a.payee === b.payee && a.contains === b.contains && a.direction === b.direction;
+
+/**
+ * The document with each change made: the rule for that match names the category (added if there is none), or is removed
+ * when the category is null. A match written twice becomes one rule.
+ */
+export function withRuleChanges(source: string, changes: Array<{ match: RuleMatch; category: string | null }>): string {
+  const doc = readDocument(source);
+  let list = [...(doc.rules ?? [])];
+  for (const change of changes) {
+    const matching = list.map((raw, i) => sameMatch(readRule(raw, i), change.match));
+    const at = matching.indexOf(true);
+    list = list.filter((_, i) => !matching[i]);
+    if (change.category !== null) list.splice(at < 0 ? list.length : at, 0, { match: change.match, category: change.category });
+  }
+  return write({ ...doc, rules: list });
+}
+
 /** The document with a renamed category's rules following it; null when no rule names it. */
 export function withCategoryRenamed(source: string, from: string, to: string): string | null {
   const doc = readDocument(source);

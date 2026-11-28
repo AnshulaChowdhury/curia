@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import type { DbPool } from '../db/connection.js';
 import { MAX_RULES_BYTES, RulesError, directionOf, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, withPayeeRule } from './rules.js';
-import { applyRules, loadRules, openCategoryIds, readRulesText, renameCategoryInRules, writeRulesText, type Queryable } from './rule-store.js';
+import { applyRules, loadRules, lockRules, openCategoryIds, readRulesText, renameCategoryInRules, writeRulesText, type Queryable } from './rule-store.js';
 
 export { MAX_RULES_BYTES } from './rules.js';
 
@@ -624,8 +624,7 @@ export class BudgetStore {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      // One writer of the rules at a time, even before there is a row to lock.
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext('budget_rules'))`);
+      await lockRules(client);
       const result = await work(client);
       await client.query('COMMIT');
       return result;

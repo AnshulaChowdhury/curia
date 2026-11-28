@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RulesError, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, withCategoryRenamed, withPayeeRule } from '../../../src/budget/rules.js';
+import { RulesError, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, sameMatch, withCategoryRenamed, withPayeeRule, withRuleChanges } from '../../../src/budget/rules.js';
 
 // Every merchant below is invented.
 describe('merchantKey', () => {
@@ -77,4 +77,15 @@ describe('writing rules', () => {
     expect(parseRules(withCategoryRenamed(doc, 'Food', 'Groceries')!).map(r => r.category)).toEqual(['Groceries', 'Other']);
     expect(withCategoryRenamed(doc, 'Rent', 'Housing')).toBeNull();
   });
+
+  it('adds, changes in place and removes rules by what they match, folding a match written twice into one', () => {
+    const doc = 'rules:\n  - match: a b c\n    category: One\n  - match: { payee: shop }\n    category: Two\n  - match: { contains: a b c }\n    category: Again\n';
+    const next = withRuleChanges(doc, [
+      { match: { contains: 'a b c' }, category: 'Three' }, { match: { payee: 'shop' }, category: null }, { match: { payee: 'shop', direction: 'in' }, category: 'Four' },
+    ]);
+    expect(parseRules(next)).toEqual([{ contains: 'a b c', category: 'Three' }, { payee: 'shop', direction: 'in', category: 'Four' }]);
+    expect(sameMatch({ payee: 'x' }, { payee: 'x', direction: 'in' })).toBe(false);
+    expect(sameMatch({ payee: 'x' }, { contains: 'x' })).toBe(false);
+  });
 });
+

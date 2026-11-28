@@ -36,15 +36,29 @@ export async function openCategoryIds(db: Queryable): Promise<Map<string, string
   return new Map(rows.map(r => [r.name.toLowerCase(), r.id]));
 }
 
-/**
- * Brings every transaction the owner has not chosen a category for into line with the rules, or only those of
- * `merchants`. A matching rule sets its category. A transaction whose rule is gone goes back to uncategorised. One whose
- * rule names an archived or unknown category is left as it is. Returns how many changed.
- */
-export async function applyRules(db: Queryable, merchants?: Set<string>): Promise<number> {
-  const [rules, categories] = await Promise.all([loadRules(db), openCategoryIds(db)]);
-  const { rows } = await db.query<{ id: string; payee: string; description: string; amount_cents: number; category_id: string | null; source: string | null; rule_id: string | null }>(
+/** One writer of the rules at a time, even before there is a row to lock. Call inside a transaction. */
+export async function lockRules(db: Queryable): Promise<void> {
+  await db.query(`SELECT pg_advisory_xact_lock(hashtext('budget_rules'))`);
+}
+
+export interface RuleRow {
+  id: string; payee: string; description: string; amount_cents: number; category_id: string | null; source: string | null; rule_id: string | null;
+}
+
+/** Every transaction the rules may decide: those whose category the owner has not chosen. */
+export async function ruleRows(db: Queryable): Promise<RuleRow[]> {
+  const { rows } = await db.query<RuleRow>(
     `SELECT id, payee, description, amount_cents, category_id, source, rule_id FROM budget_transactions WHERE source IS DISTINCT FROM 'you'`);
+  return rows;
+}
+
+/**
+ * What these rules would change. A matching rule sets its category. A transaction whose rule is gone goes back to
+ * uncategorised. One whose rule names an archived or unknown category is left as it is.
+ */
+export function planRules(rows: RuleRow[], rules: Rule[], categories: Map<string, string>, merchants?: Set<string>): {
+  set: Array<{ categoryId: string; ruleId: string; ids: string[] }>; clear: string[];
+} {
   const set = new Map<string, { categoryId: string; ruleId: string; ids: string[] }>();
   const clear: string[] = [];
   for (const t of rows) {
@@ -62,8 +76,18 @@ export async function applyRules(db: Queryable, merchants?: Set<string>): Promis
     group.ids.push(t.id);
     set.set(`${categoryId} ${ruleId}`, group);
   }
+  return { set: [...set.values()], clear };
+}
+
+/**
+ * Brings every transaction the owner has not chosen a category for into line with the rules, or only those of
+ * `merchants`. Returns how many changed.
+ */
+export async function applyRules(db: Queryable, merchants?: Set<string>): Promise<number> {
+  const [rules, categories, rows] = await Promise.all([loadRules(db), openCategoryIds(db), ruleRows(db)]);
+  const { set, clear } = planRules(rows, rules, categories, merchants);
   let changed = 0;
-  for (const g of set.values()) {
+  for (const g of set) {
     // Checked again in the statement: the owner may have chosen one while this ran.
     const done = await db.query(
       `UPDATE budget_transactions SET category_id = $2, source = 'rule', rule_id = $3, confidence = NULL

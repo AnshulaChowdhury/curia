@@ -4376,6 +4376,24 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-review-when { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .bud-remember { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--app-fg-muted); white-space: nowrap; }
 .bud-approve-all { align-self: flex-start; margin-bottom: 8px; }
+/* The rules with the assistant beside them; on a narrow screen the assistant covers the page. */
+.bud-rules-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 440px); gap: 14px; align-items: start; }
+.bud-rules-split.is-closed { grid-template-columns: minmax(0, 1fr); }
+.bud-rules-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bud-chat-open { align-self: flex-end; }
+.chat-page.bud-chat { position: sticky; top: 0; height: calc(100vh - 200px); height: calc(100dvh - 200px); min-height: 440px; border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-bg); }
+.chat-page.bud-chat[hidden] { display: none; }
+.bud-chat-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--app-border); }
+.bud-chat-head .dash-card-title { margin: 0; }
+.bud-chat .chat-messages { padding: 12px; scrollbar-gutter: auto; }
+.bud-chat .chat-composer { padding: 10px 12px; }
+.bud-chat-cards { flex: none; max-height: 45%; overflow: auto; padding: 0 12px; }
+.bud-chat-start { margin: 10px 12px 0; }
+.bud-rule-changes { margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .bud-rules-split { grid-template-columns: minmax(0, 1fr); }
+  .chat-page.bud-chat { position: fixed; inset: 8px; height: auto; min-height: 0; z-index: 60; }
+}
 /* On a phone each transaction stacks: date and amount, then the payee, then the choice, with nothing off to the side. */
 @media (max-width: 640px) {
   .bud-review thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
