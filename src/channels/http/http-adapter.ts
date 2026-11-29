@@ -210,7 +210,7 @@ export interface HttpAdapterConfig {
   /** Runs the books pipeline in Curia (POST /api/books/run); absent when the books service is not configured. */
   booksRunner?: import('../../books/books-runner.js').BooksRunner;
   /** Plaid bank links for the personal budget; absent when the vault is not available. */
-  budgetBanks?: { sync: import('../../budget/bank-sync.js').BankSync; plaid: import('../../budget/plaid-client.js').PlaidClient };
+  budgetBanks?: { sync: import('../../budget/bank-sync.js').BankSync; plaid: import('../../budget/plaid-client.js').PlaidClient; phones: import('../../budget/bank-phones.js').BankPhones };
   /** Category suggestions for the budget; without it the suggest route answers 503. */
   budgetCategoriser?: import('../../budget/categoriser.js').BudgetCategoriser;
   /** Backs the public /api/secret-capture/* routes (one-time tokenized secret capture, #971).

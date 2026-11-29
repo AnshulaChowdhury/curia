@@ -4,6 +4,7 @@
 // settled transactions are imported: a pending one gets a new id when it settles, which would count it twice.
 // Plaid reports money out as positive; the budget stores it negative.
 
+import { BankPhones } from './bank-phones.js';
 import type { Logger } from '../logger.js';
 import type { DbPool } from '../db/connection.js';
 import type { NewTransaction } from './budget-store.js';
@@ -14,6 +15,8 @@ import { BankAccountHistory, accountLabelFor, identityOf, isNewSinceReconnect, s
 export interface BankLink {
   id: string; institution: string; status: 'active' | 'needs_login' | 'error'; lastError: string | null;
   lastSyncedAt: string | null; accounts: string[];
+  /** The saved number it was connected with, if any. */
+  phoneId: string | null;
 }
 
 export interface ConnectResult {
@@ -37,7 +40,7 @@ export function duplicateNotice(blocked: string[], added: number): string {
 interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 interface Ingest { addTransactions(items: NewTransaction[]): Promise<{ added: number; duplicates: number }> }
 interface Balances { saveBankAccounts(linkId: string, institution: string, accounts: PlaidAccount[]): Promise<void> }
-interface Row { id: string; institution: string; plaid_item_id: string; cursor: string | null; accounts: Record<string, string>; status: BankLink['status']; last_error: string | null; last_synced_at: Date | null }
+interface Row { id: string; institution: string; plaid_item_id: string; cursor: string | null; accounts: Record<string, string>; status: BankLink['status']; last_error: string | null; last_synced_at: Date | null; phone_id: string | null }
 
 const TOKEN = (id: string) => `plaid_access_${id}`;
 const MAX_PAGES = 20;
@@ -51,10 +54,12 @@ export function toNewTransaction(t: PlaidTransaction, account: string): NewTrans
 
 export class BankSync {
   private readonly history: BankAccountHistory;
+  private readonly phones: BankPhones;
   constructor(private readonly deps: { pool: DbPool; plaid: PlaidClient; secrets: Secrets; budget: Ingest; balances: Balances; logger: Logger;
     /** Told after a sync brought new transactions. */
     onImported?: () => void }) {
     this.history = new BankAccountHistory(deps.pool);
+    this.phones = new BankPhones(deps.pool, deps.secrets);
   }
 
   /** Removes a connection at Plaid that is not going to be kept. */
@@ -64,7 +69,7 @@ export class BankSync {
   }
 
   private shape(r: Row): BankLink {
-    return { id: r.id, institution: r.institution, status: r.status, lastError: r.last_error, lastSyncedAt: r.last_synced_at?.toISOString() ?? null, accounts: Object.values(r.accounts) };
+    return { id: r.id, institution: r.institution, status: r.status, lastError: r.last_error, lastSyncedAt: r.last_synced_at?.toISOString() ?? null, accounts: Object.values(r.accounts), phoneId: r.phone_id };
   }
 
   async list(): Promise<BankLink[]> {
@@ -76,7 +81,7 @@ export class BankSync {
    * Exchanges the browser's public token, stores the access token in the vault, and runs the first sync. Accounts that
    * another connection already imports are left out; if that is all of them, the new connection is removed at Plaid.
    */
-  async connect(publicToken: string, institution: string): Promise<ConnectResult> {
+  async connect(publicToken: string, institution: string, phoneId: string | null = null): Promise<ConnectResult> {
     const { pool, plaid, secrets } = this.deps;
     const { accessToken, itemId } = await plaid.exchangePublicToken(publicToken);
     const inst = institution.trim().slice(0, 120) || 'Bank';
@@ -99,8 +104,10 @@ export class BankSync {
     }
 
     const ins = await pool.query<Row>(
-      `INSERT INTO budget_bank_links (institution, plaid_item_id) VALUES ($1, $2)
-       ON CONFLICT (plaid_item_id) DO UPDATE SET status = 'active', last_error = NULL RETURNING *`, [inst, itemId]);
+      // A number removed while Plaid's window was open leaves the connection without one, rather than losing it.
+      `INSERT INTO budget_bank_links (institution, plaid_item_id, phone_id) VALUES ($1, $2, (SELECT id FROM budget_bank_phones WHERE id = $3))
+       ON CONFLICT (plaid_item_id) DO UPDATE SET status = 'active', last_error = NULL,
+         phone_id = COALESCE(EXCLUDED.phone_id, budget_bank_links.phone_id) RETURNING *`, [inst, itemId, phoneId]);
     const row = ins.rows[0]!;
     await secrets.set(TOKEN(row.id), accessToken);
     const known = await this.history.forLink(row.id);
@@ -115,12 +122,24 @@ export class BankSync {
     return { link, notice: blocked.length ? duplicateNotice(blocked, accounts.length - blocked.length) : null };
   }
 
-  /** A token that opens Plaid Link in update mode, so the owner can log in to this connection's bank again. */
+  /** A token that opens Plaid Link to connect a bank, prefilled with the chosen person's number if one was chosen. */
+  async linkToken(phoneId: string | null = null): Promise<string> {
+    if (!phoneId) return this.deps.plaid.createLinkToken('owner');
+    const who = await this.phones.identity(phoneId);
+    if (!who) throw new PlaidError('That saved number is no longer there. Choose again.', 'NO_PHONE', 404);
+    return this.deps.plaid.createLinkToken(who.userId, undefined, who.phone);
+  }
+
+  /**
+   * A token that opens Plaid Link in update mode, so this connection's bank can be logged in to again, as the person
+   * who made it.
+   */
   async reconnectToken(id: string): Promise<string> {
     const row = (await this.deps.pool.query<Row>('SELECT * FROM budget_bank_links WHERE id = $1', [id])).rows[0];
     const token = await this.deps.secrets.get(TOKEN(id));
     if (!row || !token) throw new PlaidError('That bank link has no stored credentials', 'NO_TOKEN', 404);
-    return this.deps.plaid.createLinkToken('owner', token);
+    const who = row.phone_id ? await this.phones.identity(row.phone_id) : null;
+    return who ? this.deps.plaid.createLinkToken(who.userId, token, who.phone) : this.deps.plaid.createLinkToken('owner', token);
   }
 
   /** Pulls everything new for one link. Returns how many transactions were added. */

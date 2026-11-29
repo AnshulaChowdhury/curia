@@ -52,11 +52,12 @@ export class PlaidClient {
 
   /**
    * A short-lived token the browser hands to Plaid Link. With an access token, Link opens in update mode to renew that
-   * connection (Plaid refuses `products` there); without one, it connects a bank.
+   * connection (Plaid refuses `products` there); without one, it connects a bank. A phone number (E.164) prefills
+   * Link's phone screen. `userId` must not contain personal information.
    */
-  async createLinkToken(userId: string, accessToken?: string): Promise<string> {
+  async createLinkToken(userId: string, accessToken?: string, phone?: string): Promise<string> {
     const r = await this.call<{ link_token: string }>('/link/token/create', {
-      client_name: 'Curia budget', language: 'en', country_codes: ['CA'], user: { client_user_id: userId },
+      client_name: 'Curia budget', language: 'en', country_codes: ['CA'], user: { client_user_id: userId, ...(phone ? { phone_number: phone } : {}) },
       ...(accessToken ? { access_token: accessToken } : { products: ['transactions'] }),
     });
     return r.link_token;

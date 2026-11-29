@@ -47,3 +47,17 @@ Curia calls Plaid's REST API directly (`src/budget/plaid-client.ts`, no SDK) and
   have no history. An account left out stays out of that connection; if the other one is removed, disconnect this one
   and add it again.
 
+## Amendment (2026-11-28): whose phone number Plaid is sent
+
+Plaid's window showed the first person's phone number to a second person connecting their own bank.
+
+- **A number can be saved per person** (up to six, Canadian or US). It is stored only in the encrypted vault
+  (`plaid_phone_<id>`); `budget_bank_phones` (migration 143) holds the name. Routes return the last four digits only.
+  No agent capability reaches either. The entry is deliberately not named as a secret, so redaction (ADR-070) does not
+  remove that number from channel and contact records.
+- **Connecting asks whose number to use**, or none. Curia sends it as `user.phone_number` to prefill Plaid's window,
+  with a `client_user_id` per saved person that contains no personal information.
+- **A connection remembers the choice** for logging in again. Connections made earlier, made with no number, or whose
+  number was deleted send none and the id `owner`, as before.
+- **Limits.** This separates what Plaid is told, not who may act: both people still share one Curia sign-in. Whether
+  Plaid's window then shows the sent number instead of one it remembers is Plaid's behaviour and was not verified.

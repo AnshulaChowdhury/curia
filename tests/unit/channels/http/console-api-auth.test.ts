@@ -37,14 +37,14 @@ describe('console API authentication', () => {
     });
     const shared = { logger, webAppBootstrapSecret: 'a-long-bootstrap-secret-for-tests-0123456789', sessions: new Map() as SessionStore };
     await app.register(budgetRoutes, { ...shared, store: {} as never });
-    await app.register(budgetBanksRoutes, { ...shared, sync: {} as never, plaid: {} as never });
+    await app.register(budgetBanksRoutes, { ...shared, sync: {} as never, plaid: {} as never, phones: {} as never });
     await app.register(budgetAccountsRoutes, { ...shared, accounts: {} as never });
     await app.register(budgetSheetsRoutes, { ...shared, sheets: {} as never });
     await app.register(budgetLabelsRoutes, { ...shared, labels: {} as never });
     await app.register(budgetRuleProposalRoutes, { ...shared, proposals: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(42);
+    expect(routes.length).toBeGreaterThanOrEqual(45);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({
