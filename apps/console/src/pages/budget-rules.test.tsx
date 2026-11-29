@@ -25,10 +25,16 @@ async function show(element: ReactElement) {
   const box = (label: string) => host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
   const click = (el: HTMLElement) => act(async () => { el.click(); });
   const button = (text: string) => [...host.querySelectorAll('button')].find(b => b.textContent === text)!;
-  const choose = (label: string, value: string) => act(async () => {
-    const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
-    select.value = value; select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  /** Types a category's name into the searchable box and presses Enter, as a person would. */
+  const choose = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[role="combobox"][aria-label="${label}"]`)!;
+    await act(async () => { input.focus(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, categories.find(c => c.id === value)!.name);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  };
   return { host, box, click, button, choose };
 }
 

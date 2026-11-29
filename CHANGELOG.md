@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Fixed
 
+- **Budget hint links** — readable in dark mode.
 - **Budget grid** — copy-forward confirmation no longer overlaps content on narrow screens.
 - **Bank reconnect** — renews the existing connection instead of adding a second one.
 - **Duplicate bank accounts** — blocked with an explanation; re-added accounts import only newer transactions.
@@ -31,6 +32,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Category search** — type to narrow the Categorize tab's category dropdown.
 - **Rules assistant** — budget agent proposes categorisation rules beside the Rules page.
 - **`budget-rules-read`, `budget-rules-propose`** — read rules and propose changes for approval.
 - **Categorize tab** — own tab, with AI category suggestions that you approve.
