@@ -7,7 +7,7 @@ import type { CategoryKind } from '../budget-utils.js';
 /** A message that approves the proposal on screen: just "yes" (or "apply"), nothing more. */
 export const isApproval = (text: string): boolean => /^\s*(yes|apply)\s*[.!]*\s*$/i.test(text);
 
-export function useBudgetProposal(conversationId: string | null, replying: boolean) {
+export function useBudgetProposal(conversationId: string | null, replying: boolean, onApplied?: () => void) {
   const [{ proposal, projection }, setWaiting] = useState<Waiting>({ proposal: null, projection: null });
   const [outcome, setOutcome] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +72,7 @@ export function useBudgetProposal(conversationId: string | null, replying: boole
       if (approve) {
         const done = await proposalClient.apply(proposal.id, conversationId);
         setOutcome(`Applied: ${done.created} created, ${done.updated} updated, ${done.archived} archived.`);
+        onApplied?.();
       } else {
         await proposalClient.discard(proposal.id, conversationId);
         setOutcome('Discarded. Nothing changed.');

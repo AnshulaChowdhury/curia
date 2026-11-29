@@ -2,7 +2,7 @@
 // delete. Saving applies them to every transaction whose category the owner has not chosen themselves.
 
 import { useEffect, useState } from 'react';
-import { RulesChat, opensByDefault } from './chat/BudgetChat.js';
+import { RulesChat, useChatPanel } from './chat/BudgetChat.js';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { budgetClient, type BudgetLoad } from './budget-data.js';
 
@@ -85,10 +85,7 @@ export function RulesEditor({ client = budgetClient, version = 0, onDirty }: {
 export default function BudgetRulesPage() {
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
-  const [open, setOpen] = useState(opensByDefault);
-  // The chat starts when first opened, and stays once started.
-  const [started, setStarted] = useState(open);
-  const show = () => { setStarted(true); setOpen(true); };
+  const { open, started, show, hide } = useChatPanel();
   return (
     <BudgetShell active="/budget/rules" wide>
       <div className={`bud-rules-split${open ? '' : ' is-closed'}`}>
@@ -98,7 +95,7 @@ export default function BudgetRulesPage() {
         </div>
         {started && (
           <aside className="chat-page bud-chat" aria-label="Budget assistant" hidden={!open}>
-            <RulesChat blocked={dirty ? 'Save or undo your edits to the rules first.' : null} onApplied={() => setVersion(v => v + 1)} onClose={() => setOpen(false)} />
+            <RulesChat blocked={dirty ? 'Save or undo your edits to the rules first.' : null} onApplied={() => setVersion(v => v + 1)} onClose={hide} />
           </aside>
         )}
       </div>
