@@ -43,7 +43,7 @@ describe('project', () => {
 describe('NetWorthProjector', () => {
   const build = () => {
     const budget = { plan: vi.fn(async () => plan), planRange: vi.fn(async () => plan) };
-    const projector = new NetWorthProjector(budget, { summary: async () => worth }, 'America/Toronto', () => new Date('2031-04-01T02:00:00Z'));
+    const projector = new NetWorthProjector(budget, { summary: async () => worth, withoutBalance: async () => 0 }, 'America/Toronto', () => new Date('2031-04-01T02:00:00Z'));
     return { budget, projector };
   };
 
@@ -55,6 +55,22 @@ describe('NetWorthProjector', () => {
     expect(past.months).toEqual([]);
     expect(past.today).not.toBeNull();
     expect(budget.planRange).toHaveBeenCalledTimes(1);
+  });
+
+  it('narrows today to labelled accounts and months to labelled categories, counting what that leaves out', async () => {
+    const mine = netWorth([
+      { ...account('asset', 700), labelId: 'j' }, { ...account('debt', 200), labelId: 'j' }, { ...account('asset', 5000), labelId: 'm' }, { ...account('asset', 9), labelId: null },
+    ]);
+    const labelled: BudgetPlan = { months: ['2031-04'], categories: [
+      { ...cat('pay', 'income', [1000]), labelId: 'j' }, { ...cat('rent', 'expense', [400]), labelId: 'j' }, { ...cat('other', 'expense', [50]), labelId: 'm' }, cat('none', 'expense', [7]),
+    ] };
+    const projector = new NetWorthProjector({ plan: async () => labelled, planRange: async () => labelled },
+      { summary: async () => mine, withoutBalance: async () => 3 }, 'America/Toronto', () => new Date('2031-03-15T12:00:00Z'));
+    const p = await projector.currentForLabels(1, ['j']);
+    expect(p.today).toMatchObject({ netWorthCents: 500, assetsCents: 700, debtsCents: 200 });
+    expect(p.months.map(m => [m.incomeCents, m.expenseCents])).toEqual([[1000, 400]]);
+    expect(p.leftOutByLabel).toEqual({ unlabelledAccounts: 1, unlabelledCategories: ['none'], labelledAccountsWithoutBalance: 3 });
+    expect((await projector.currentForLabels(1, ['nobody'])).today).toBeNull();
   });
 
   it('starts next month in the owner timezone and runs to the last month proposed', async () => {

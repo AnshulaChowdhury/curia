@@ -280,6 +280,7 @@ import { AccountStore } from './budget/accounts-store.js';
 import { BooksRunner } from './books/books-runner.js';
 import { BankSync, BankSyncRunner } from './budget/bank-sync.js';
 import { BudgetCategoriser } from './budget/categoriser.js';
+import { LabelStore } from './budget/label-store.js';
 import { RuleProposalStore, type BudgetRuleAssistant } from './budget/rule-proposals.js';
 import { PlaidClient, plaidCredentialsFrom } from './budget/plaid-client.js';
 import { booksServiceFromEnv } from './books/books-service-client.js';
@@ -1719,7 +1720,7 @@ async function main(): Promise<void> {
 
   // The budget specialist's read-only view of the owner's personal budget (ADR-062).
   const budgetProjector = new NetWorthProjector(new BudgetStore(pool), new AccountStore(pool), config.timezone);
-  const budgetReader = new BudgetReader(new BudgetStore(pool), budgetProjector);
+  const budgetReader = new BudgetReader(new BudgetStore(pool), budgetProjector, () => new LabelStore(pool).list());
 
   // Layer 1 inbound injection scanner — extra patterns come from the already-merged
   // config (default.yaml + local.yaml, see loadYamlConfig()) so operator overrides in

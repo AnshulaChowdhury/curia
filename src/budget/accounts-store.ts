@@ -93,6 +93,15 @@ export class AccountStore {
     return netWorth(rows.map(toAccount));
   }
 
+  /** How many accounts with one of these labels have no balance here (file imports, disconnected banks). */
+  async withoutBalance(labelIds: string[]): Promise<number> {
+    const { rows } = await this.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM budget_account_labels n WHERE n.label_id = ANY($1::uuid[])
+         AND NOT EXISTS (SELECT 1 FROM budget_accounts a JOIN budget_bank_account_history h ON h.external_id = a.external_id
+                         WHERE h.label = n.account AND a.balance_cents IS NOT NULL)`, [labelIds]);
+    return Number(rows[0]!.n);
+  }
+
   async createManual(input: { name?: unknown; type?: unknown; balanceCents?: unknown }): Promise<BudgetAccount> {
     const { name, type, balanceCents } = this.manual(input);
     const { rows } = await this.pool.query<Row>(

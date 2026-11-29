@@ -93,6 +93,8 @@ export interface CategorySummary {
   /** budgeted - spent; null when no budget is set. Negative when over. */
   remainingCents: number | null;
   state: 'no_budget' | 'under' | 'near' | 'over';
+  /** The owner's label on the category, if any. */
+  labelId: string | null;
 }
 
 export interface BudgetSummary {
@@ -130,7 +132,42 @@ export interface TransactionFilter {
   account?: string;
   needsReview?: boolean;
   limit?: number;
+  /** Only transactions on accounts carrying one of these labels. */
+  accountLabelIds?: string[];
+  /** Only transactions in categories carrying one of these labels. */
+  categoryLabelIds?: string[];
 }
+
+/** What every transaction a filter matches adds up to, however many are listed. */
+export interface TransactionTotals { count: number; outCents: number; inCents: number }
+
+/** Transactions that carry no label of one kind: their account has none, or their category (if any) has none. */
+const UNLABELLED = {
+  account: 'NOT EXISTS (SELECT 1 FROM budget_account_labels n WHERE n.account = budget_transactions.account)',
+  category: 'NOT EXISTS (SELECT 1 FROM budget_categories c WHERE c.id = budget_transactions.category_id AND c.label_id IS NOT NULL)',
+} as const;
+
+function transactionWhere(filter: TransactionFilter): { where: string[]; args: unknown[] } {
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (filter.month) {
+    const { start, end } = monthBounds(filter.month);
+    args.push(start, end); where.push(`txn_date >= $${args.length - 1} AND txn_date < $${args.length}`);
+  }
+  if (filter.categoryId) { args.push(filter.categoryId); where.push(`category_id = $${args.length}`); }
+  if (filter.account) { args.push(filter.account); where.push(`account = $${args.length}`); }
+  if (filter.needsReview) where.push(`(source IS NULL OR source = 'agent_guess')`);
+  if (filter.accountLabelIds) {
+    args.push(filter.accountLabelIds);
+    where.push(`account IN (SELECT n.account FROM budget_account_labels n WHERE n.label_id = ANY($${args.length}::uuid[]))`);
+  }
+  if (filter.categoryLabelIds) {
+    args.push(filter.categoryLabelIds);
+    where.push(`category_id IN (SELECT c.id FROM budget_categories c WHERE c.label_id = ANY($${args.length}::uuid[]))`);
+  }
+  return { where, args };
+}
+const clause = (where: string[]): string => (where.length ? `WHERE ${where.join(' AND ')}` : '');
 
 /** The caller did something not allowed: a bad value, a missing row, a name already in use. */
 export class BudgetError extends Error {
@@ -433,22 +470,29 @@ export class BudgetStore {
   }
 
   async listTransactions(filter: TransactionFilter = {}): Promise<BudgetTransaction[]> {
-    const where: string[] = [];
-    const args: unknown[] = [];
-    if (filter.month) {
-      const { start, end } = monthBounds(filter.month);
-      args.push(start, end); where.push(`txn_date >= $${args.length - 1} AND txn_date < $${args.length}`);
-    }
-    if (filter.categoryId) { args.push(filter.categoryId); where.push(`category_id = $${args.length}`); }
-    if (filter.account) { args.push(filter.account); where.push(`account = $${args.length}`); }
-    if (filter.needsReview) where.push(`(source IS NULL OR source = 'agent_guess')`);
+    const { where, args } = transactionWhere(filter);
     args.push(Math.min(Math.max(filter.limit ?? 200, 1), 500));
     const { rows } = await this.pool.query<TxnRow>(
-      `SELECT ${TXN_COLUMNS} FROM budget_transactions ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      `SELECT ${TXN_COLUMNS} FROM budget_transactions ${clause(where)}
        ORDER BY txn_date DESC, created_at DESC LIMIT $${args.length}`,
       args,
     );
     return rows.map(toTxn);
+  }
+
+  /** The totals of everything the filter matches, and how many it would also have matched but for a missing label. */
+  async totalTransactions(filter: TransactionFilter, labelBy: 'account' | 'category'): Promise<TransactionTotals & { unlabelled: number }> {
+    const { where, args } = transactionWhere(filter);
+    const other = transactionWhere({ ...filter, accountLabelIds: undefined, categoryLabelIds: undefined });
+    const [matched, unlabelled] = await Promise.all([
+      this.pool.query<{ n: string; out: string; in: string }>(
+        `SELECT count(*)::text AS n, COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out,
+                COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS in
+         FROM budget_transactions ${clause(where)}`, args),
+      this.pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM budget_transactions ${clause([...other.where, UNLABELLED[labelBy]])}`, other.args),
+    ]);
+    const r = matched.rows[0]!;
+    return { count: Number(r.n), outCents: Number(r.out), inCents: Number(r.in), unlabelled: Number(unlabelled.rows[0]!.n) };
   }
 
   /** The owner sets (or clears, with null) the category: that is always source "you". */
@@ -474,8 +518,8 @@ export class BudgetStore {
     // Spending only: income and savings categories are planned by month but are not budgets that can be overspent.
     // An archived category appears only in months where it has transactions, and keeps its budget only for months that
     // were over before it was archived.
-    const { rows } = await this.pool.query<{ id: string; name: string; archived: boolean; monthly_cents: number | null; spent: string }>(
-      `SELECT c.id, c.name, c.archived_at IS NOT NULL AS archived,
+    const { rows } = await this.pool.query<{ id: string; name: string; archived: boolean; label_id: string | null; monthly_cents: number | null; spent: string }>(
+      `SELECT c.id, c.name, c.label_id, c.archived_at IS NOT NULL AS archived,
               CASE WHEN c.archived_at IS NULL OR c.archived_at >= $2::date THEN COALESCE(m.cents, c.monthly_cents) END AS monthly_cents,
               COALESCE(-SUM(t.amount_cents) FILTER (WHERE t.amount_cents < 0), 0)::text AS spent
        FROM budget_categories c
@@ -496,7 +540,7 @@ export class BudgetStore {
     const categories: CategorySummary[] = rows.map(r => {
       const spentCents = Number(r.spent);
       return {
-        categoryId: r.id, name: r.name, archived: r.archived, budgetedCents: r.monthly_cents, spentCents,
+        categoryId: r.id, name: r.name, archived: r.archived, labelId: r.label_id, budgetedCents: r.monthly_cents, spentCents,
         remainingCents: r.monthly_cents === null ? null : r.monthly_cents - spentCents,
         state: stateFor(r.monthly_cents, spentCents),
       };

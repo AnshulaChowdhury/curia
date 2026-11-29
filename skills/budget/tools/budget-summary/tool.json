@@ -1,13 +1,17 @@
 {
   "name": "budget-summary",
-  "description": "The owner's personal spending budget for one month: for each expense category what was budgeted, spent and remaining (in Canadian dollars), whether it is under, near or over, the totals, and how many transactions need the owner. Defaults to the current month. Read-only.",
-  "version": "0.2.0",
+  "description": "The owner's personal spending budget for one month: for each expense category what was budgeted, spent and remaining (in Canadian dollars), whether it is under, near or over, the totals, and how many transactions need the owner. Defaults to the current month. Read-only. With `labels`, only categories carrying one of them, budgeted and spent alike.",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
+    "labels": "string[]? (label names the owner made, such as a person or Joint; an unknown one is refused with the list)",
     "month": "string? (YYYY-MM; defaults to the current month)"
   },
   "outputs": {
+    "labelFilter": "object? (when labels were given; categories are those carrying them)",
+    "leftOut": "object? (unlabelled and uncategorised amounts not counted)",
+    "overBudget": "number? (with labels)",
     "month": "string",
     "currency": "CAD",
     "categories": "array (name, budgeted, spent, remaining, state)",
