@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Fixed
 
+- **Categorize list** — last column clears the scrollbar; sideways scrollbar stays visible.
 - **Budget hint links** — readable in dark mode.
 - **Budget grid** — copy-forward confirmation no longer overlaps content on narrow screens.
 - **Bank reconnect** — renews the existing connection instead of adding a second one.
