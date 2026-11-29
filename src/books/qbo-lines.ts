@@ -94,7 +94,8 @@ export function linesFor(entity: Entity, tx: Tx, ours: ReadonlyMap<string, strin
   return out;
 }
 
-async function queryAll<T>(qbo: QboQueryPort, entity: string, where = ''): Promise<T[]> {
+/** Every entry of one kind, page by page. `entity` and `where` are written by the caller, never taken from input. */
+export async function queryAll<T>(qbo: QboQueryPort, entity: string, where = ''): Promise<T[]> {
   const out: T[] = [];
   for (let start = 1; ; start += PAGE) {
     const res = (await qbo.api('GET', 'query', { query: `select * from ${entity}${where} STARTPOSITION ${start} MAXRESULTS ${PAGE}` })) as {

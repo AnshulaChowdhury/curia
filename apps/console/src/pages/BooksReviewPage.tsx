@@ -1,9 +1,8 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { MobileMenuContext } from '../context/MobileMenu.js';
-import { Sidebar } from '../components/Sidebar.js';
-import { Topbar } from '../components/Topbar.js';
+import { Link } from '@tanstack/react-router';
+import { BooksShell } from './BooksShell.js';
 import { apiFetch } from '../api.js';
-import { useTheme } from '../hooks/useTheme.js';
+import { formatCents } from './budget-utils.js';
 
 // Mirrors GET /api/books/batches and /api/books/batches/:id (src/channels/http/routes/books-batches.ts).
 // Row text comes from bank files: it is rendered as plain text by React and never as HTML.
@@ -37,6 +36,8 @@ interface BatchRow {
   row: Record<string, unknown>;
   decision: Decision;
   result: RowResult | null;
+  /** The company expense reports this row repays; while there are any it is held back from the books agent. */
+  expenseReports?: Array<{ id: string; number: number; appliedCents: number }>;
 }
 
 interface BatchDetail extends Omit<BatchSummary, 'rows' | 'pending' | 'approved' | 'skipped' | 'posted' | 'failed' | 'manual'> {
@@ -189,7 +190,7 @@ function BatchView({ batchId, onBack }: { batchId: string; onBack: () => void })
               const flags = flagsOf(r.row);
               return (
                 <tr key={r.id}>
-                  <td><input type="checkbox" aria-label={`Select ${r.id}`} checked={selected.has(r.id)} disabled={r.result?.status === 'posted'} onChange={() => toggle(r.id)} /></td>
+                  <td><input type="checkbox" aria-label={`Select ${r.id}`} checked={selected.has(r.id)} disabled={r.result?.status === 'posted' || !!r.expenseReports} onChange={() => toggle(r.id)} /></td>
                   <td style={{ whiteSpace: 'nowrap' }}>{text(r.row['date'])}</td>
                   <td style={{ maxWidth: 280, wordBreak: 'break-word' }}>
                     {text(r.row['description'])}
@@ -222,6 +223,11 @@ function BatchView({ batchId, onBack }: { batchId: string; onBack: () => void })
                   <td>
                     <span className={`status-pill${r.decision === 'approved' ? ' confirmed' : r.decision === 'skipped' ? ' cancelled' : ' pending'}`}>{r.decision}</span>
                     <ResultCell r={r.result} />
+                    {r.expenseReports?.map(e => (
+                      <div key={e.id} style={{ fontSize: 12, marginTop: 4 }}>
+                        <Link to="/books/expenses">Repays expense report #{e.number}</Link>: {formatCents(e.appliedCents)}
+                      </div>
+                    ))}
                   </td>
                 </tr>
               );
@@ -394,15 +400,9 @@ function UploadPanel({ onChange }: { onChange: () => void }) {
 }
 
 export default function BooksReviewPage() {
-  const [theme, setTheme] = useTheme();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [batches, setBatches] = useState<BatchSummary[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-
-  useEffect(() => {
-    document.documentElement.dataset['mobileSidebar'] = mobileOpen ? 'open' : '';
-  }, [mobileOpen]);
 
   const load = useCallback(async () => {
     try {
@@ -417,49 +417,42 @@ export default function BooksReviewPage() {
   useEffect(() => { if (!openId) void load(); }, [load, openId]);
 
   return (
-    <MobileMenuContext.Provider value={{ open: mobileOpen, setOpen: setMobileOpen }}>
-      <div className="app-root">
-        <Sidebar activeView="books" theme={theme} onThemeChange={setTheme} />
-        {mobileOpen && <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
-        <main className="main">
-          <Topbar title="Books" />
-          {openId ? (
-            <BatchView batchId={openId} onBack={() => setOpenId(null)} />
-          ) : (
-            <>
-            <UploadPanel onChange={() => void load()} />
-            <div className="records-table-wrap">
-              {loadError && <div style={{ padding: 24, fontSize: 13, color: 'var(--app-destructive)' }}>{loadError}</div>}
-              {batches && batches.length === 0 && (
-                <div style={{ padding: 24, fontSize: 13, color: 'var(--app-fg-muted)' }}>
-                  No batches yet. Upload the week&apos;s RBC download files above; the books run turns them into a batch here.
-                </div>
-              )}
-              {batches && batches.length > 0 && (
-                <table className="records-table">
-                  <thead>
-                    <tr><th>Batch</th><th>Created</th><th style={{ textAlign: 'right' }}>Rows</th><th style={{ textAlign: 'right' }}>To review</th><th style={{ textAlign: 'right' }}>Approved</th><th style={{ textAlign: 'right' }}>Posted</th><th style={{ textAlign: 'right' }}>Failed / by hand</th></tr>
-                  </thead>
-                  <tbody>
-                    {batches.map(b => (
-                      <tr key={b.batch_id} onClick={() => setOpenId(b.batch_id)} style={{ cursor: 'pointer' }}>
-                        <td style={{ fontFamily: 'JetBrains Mono, monospace' }}>{b.batch_id.slice(0, 8)}</td>
-                        <td>{formatDate(b.created_at)}</td>
-                        <td style={{ textAlign: 'right' }}>{b.rows}</td>
-                        <td style={{ textAlign: 'right' }}>{b.pending}</td>
-                        <td style={{ textAlign: 'right' }}>{b.approved}</td>
-                        <td style={{ textAlign: 'right' }}>{b.posted}</td>
-                        <td style={{ textAlign: 'right' }}>{b.failed + b.manual}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+    <BooksShell active="/books">
+      {openId ? (
+        <BatchView batchId={openId} onBack={() => setOpenId(null)} />
+      ) : (
+        <>
+        <UploadPanel onChange={() => void load()} />
+        <div className="records-table-wrap">
+          {loadError && <div style={{ padding: 24, fontSize: 13, color: 'var(--app-destructive)' }}>{loadError}</div>}
+          {batches && batches.length === 0 && (
+            <div style={{ padding: 24, fontSize: 13, color: 'var(--app-fg-muted)' }}>
+              No batches yet. Upload the week&apos;s RBC download files above; the books run turns them into a batch here.
             </div>
-            </>
           )}
-        </main>
-      </div>
-    </MobileMenuContext.Provider>
+          {batches && batches.length > 0 && (
+            <table className="records-table">
+              <thead>
+                <tr><th>Batch</th><th>Created</th><th style={{ textAlign: 'right' }}>Rows</th><th style={{ textAlign: 'right' }}>To review</th><th style={{ textAlign: 'right' }}>Approved</th><th style={{ textAlign: 'right' }}>Posted</th><th style={{ textAlign: 'right' }}>Failed / by hand</th></tr>
+              </thead>
+              <tbody>
+                {batches.map(b => (
+                  <tr key={b.batch_id} onClick={() => setOpenId(b.batch_id)} style={{ cursor: 'pointer' }}>
+                    <td style={{ fontFamily: 'JetBrains Mono, monospace' }}>{b.batch_id.slice(0, 8)}</td>
+                    <td>{formatDate(b.created_at)}</td>
+                    <td style={{ textAlign: 'right' }}>{b.rows}</td>
+                    <td style={{ textAlign: 'right' }}>{b.pending}</td>
+                    <td style={{ textAlign: 'right' }}>{b.approved}</td>
+                    <td style={{ textAlign: 'right' }}>{b.posted}</td>
+                    <td style={{ textAlign: 'right' }}>{b.failed + b.manual}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        </>
+      )}
+    </BooksShell>
   );
 }

@@ -4571,3 +4571,37 @@ table.records-table tbody tr.active td { background: transparent; }
 .hist-detail summary { font-size: 12px; font-weight: 600; cursor: pointer; }
 .hist-detail pre { max-height: 360px; overflow: auto; margin: 6px 0 0; padding: 10px; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--app-bg-sunken); border-radius: 6px; }
 .hist-note { margin: 0; font-size: 12px; color: var(--app-fg-muted); }
+
+/* Company expenses: category choices on the Budgets page, and Company Books' expense reports. */
+.exp-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.bud-table tr:has(+ .exp-choices-row) td { border-bottom: 0; }
+.bud-table .exp-choices-row td { padding-top: 0; }
+.exp-category { display: flex; flex-direction: column; gap: 8px; }
+.exp-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.exp-form .bud-field { min-width: 180px; }
+.exp-form .btn { height: 34px; }
+.exp-sub { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.exp-back { align-self: flex-start; }
+.exp-figures { display: flex; flex-wrap: wrap; gap: 24px; margin: 0; }
+.exp-figures dt { font-size: 12px; color: var(--app-fg-muted); }
+.exp-figures dd { margin: 4px 0 0; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.exp-nowrap { white-space: nowrap; }
+.exp-line { display: flex; flex-direction: column; gap: 10px; }
+.exp-what { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+.exp-money { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.exp-fixed { font-size: 13px; color: var(--app-fg); overflow-wrap: anywhere; }
+.exp-amount { width: 110px; }
+.exp-scroll { max-height: 420px; overflow: auto; }
+@media (max-width: 900px) { .exp-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .exp-choices { grid-template-columns: minmax(0, 1fr); }
+  /* The category table scrolls sideways; the choices under a row stay where they can be seen. */
+  .exp-category { position: sticky; left: 0; width: calc(100vw - 76px); }
+  /* One block per report, each figure under its heading. */
+  .exp-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .exp-stack, .exp-stack tbody, .exp-stack tr { display: block; }
+  .exp-stack tr { padding: 10px 0; border-bottom: 1px solid var(--app-border-soft); }
+  .exp-stack tr:last-child { border-bottom: 0; }
+  .bud-table.exp-stack td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 3px 0; border: 0; text-align: right; }
+  .exp-stack td::before { content: attr(data-label); font-size: 12px; color: var(--app-fg-muted); }
+}

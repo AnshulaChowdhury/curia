@@ -11,6 +11,7 @@ Mac mini ── POST /books/batches/:id/results ▶ Curia (posted / manual / fai
 
 ## Rules
 
+- A row applied to a company expense report is **held** ([expense reports](expense-reports.md)): it cannot be approved, `GET /books/batches/approved` leaves it out, a re-push does not change it, and it no longer counts as waiting for review. Removing the payment releases it.
 - A row is stored exactly as pushed (`data`). The owner's changes live in `edits` (only `category`, `tax_code`, `location`, `class`, `payee`; text up to 200 characters) and are merged over `data` when read. Pushing the same batch id again adds new rows and refreshes the report, but never touches an edit, a decision or a result; a row's pushed data is refreshed only while it is still pending and not posted.
 - Decision per row: `pending`, `approved`, `skipped`. A row with an open `needs_category`, `row_error`, `unpaired_transfer`, `amount_differs` or `date_differs` flag cannot be approved while it has no category. Approving several rows is all or nothing.
 - The agent only receives rows that are approved and have no result yet. Results: `posted` is final and locks the row (no edit, decision change or second result); `failed` and `manual` send the row back to pending with the message shown; `skipped` closes it. Approving a row again clears an earlier failed or manual result.
