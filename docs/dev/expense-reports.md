@@ -9,8 +9,19 @@ Expenses paid personally for the company, reported by period and repaid from the
 3. **Company Books → Expense reports:** set the frequency and start date, and the vendor paid for each label. Drafts appear when the page is opened.
 4. Review a draft and submit it. It needs a payee, a total above zero, and an account, tax code and class on every line.
 5. Apply bank payments, or enter one by hand, until the report is paid.
+6. On the report, **Preview bill**, check it, and send it. Then **Preview for QuickBooks** on each payment, choose the account it was paid from, and send it.
 
-Nothing here writes to QuickBooks.
+QuickBooks is written only by those two Send buttons ([ADR-077](../adr/077-expense-reports-reach-quickbooks-only-when-the-owner-sends-them.md)).
+
+## When something is not as expected
+
+| Status | Meaning | What to do |
+|---|---|---|
+| Needs checking, No answer yet | No clear answer from QuickBooks | **Check QuickBooks**. If it is not there, look in QuickBooks too, wait two minutes, **Drop this attempt** and preview again |
+| Differs in QuickBooks | The entry does not match what was sent | Delete or correct it in QuickBooks, then **Refresh from QuickBooks** |
+| Removed in QuickBooks | It was deleted there | **Forget it**, then preview again. Forget payments before their bill |
+
+A payment already entered in QuickBooks can be **linked** from the preview instead of sent.
 
 ## How drafts are built
 

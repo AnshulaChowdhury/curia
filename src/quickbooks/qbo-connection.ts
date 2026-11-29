@@ -72,7 +72,7 @@ export interface QboStatus {
   refreshExpiresAt?: string;
 }
 
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   status: number;
   text(): Promise<string>;
 }>;
@@ -239,12 +239,16 @@ export class QboConnection {
 
   // -- API -------------------------------------------------------------------------------------------------------
 
-  /** One QuickBooks call. Refreshes once on a 401; backs off on 429 and 5xx. Path is relative to the company. */
-  async api(method: 'GET' | 'POST', path: string, params: Record<string, string> = {}, body?: unknown): Promise<unknown> {
+  /**
+   * One QuickBooks call. Refreshes once on a 401; backs off on 429 and 5xx. Path is relative to the company. With a
+   * `signal`, no try is started or left waiting once it aborts.
+   */
+  async api(method: 'GET' | 'POST', path: string, params: Record<string, string> = {}, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     const s = await this.requireSettings();
     let refreshed = false;
     for (let attempt = 0; attempt < 5; attempt++) {
       const t = await this.tokens();
+      signal?.throwIfAborted();
       const q = new URLSearchParams({ ...params, minorversion: MINOR_VERSION });
       const res = await this.fetchFn(`${API_BASE[s.environment]}/v3/company/${t.realmId}/${path}?${q.toString()}`, {
         method,
@@ -254,6 +258,7 @@ export class QboConnection {
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(signal ? { signal } : {}),
       });
       if (res.status === 401 && !refreshed) {
         await this.tokens(true);

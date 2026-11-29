@@ -43,10 +43,10 @@ describe('console API authentication', () => {
     await app.register(budgetSheetsRoutes, { ...shared, sheets: {} as never });
     await app.register(budgetLabelsRoutes, { ...shared, labels: {} as never });
     await app.register(budgetRuleProposalRoutes, { ...shared, proposals: {} as never });
-    await app.register(expenseReportRoutes, { ...shared, expenses: {} as never, payments: {} as never, lists: {} as never });
+    await app.register(expenseReportRoutes, { ...shared, expenses: {} as never, payments: {} as never, lists: {} as never, sender: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(63);
+    expect(routes.length).toBeGreaterThanOrEqual(72);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

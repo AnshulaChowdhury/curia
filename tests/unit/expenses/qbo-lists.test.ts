@@ -34,6 +34,7 @@ describe('QuickBooks lists for expense reports', () => {
     expect(got.locations).toEqual([{ id: '2', name: 'Shops:South' }]);
     expect(got.expenseAccounts.map(a => a.name)).toEqual(['Equipment', 'Supplies']);
     expect(got.vendors).toEqual([{ id: '7', name: 'Invented Person' }]);
+    expect(got.paymentAccounts).toEqual([{ id: '11', name: 'Chequing', card: false }, { id: '12', name: 'Visa', card: true }]);
     expect(qbo.api.mock.calls.every(c => c[0] === 'GET' && c[1] === 'query')).toBe(true);
     await lists.lists();
     expect(qbo.api).toHaveBeenCalledTimes(5);

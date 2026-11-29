@@ -114,6 +114,8 @@ import { expenseReportRoutes } from './routes/expense-reports.js';
 import { ExpenseStore } from '../../expenses/expense-store.js';
 import { PaymentStore } from '../../expenses/payment-store.js';
 import { ExpenseQboLists } from '../../expenses/qbo-lists.js';
+import { ExpenseSender } from '../../expenses/qbo-send.js';
+import { booksServiceFromEnv } from '../../books/books-service-client.js';
 import { booksRunRoutes } from './routes/books-run.js';
 import { budgetRoutes } from './routes/budget.js';
 import { budgetBanksRoutes } from './routes/budget-banks.js';
@@ -895,11 +897,19 @@ export class HttpAdapter implements Channel {
         webAppBootstrapSecret,
         sessions,
       });
+      const expenses = new ExpenseStore(pool, this.config.timezone ?? 'UTC');
+      const expenseLists = new ExpenseQboLists(qbo, logger);
+      // Only used to suggest which account a repayment came from.
+      const booksService = booksServiceFromEnv(process.env, logger);
       await this.app.register(expenseReportRoutes, {
         logger,
-        expenses: new ExpenseStore(pool, this.config.timezone ?? 'UTC'),
+        expenses,
         payments: new PaymentStore(pool),
-        lists: new ExpenseQboLists(qbo, logger),
+        lists: expenseLists,
+        sender: new ExpenseSender({
+          pool, qbo, reports: expenses, lists: expenseLists, logger,
+          serviceAccounts: booksService ? () => booksService.accounts() : undefined,
+        }),
         webAppBootstrapSecret,
         sessions,
       });

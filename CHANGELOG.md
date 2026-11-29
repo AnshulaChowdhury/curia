@@ -33,6 +33,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Expense bills** — send expense reports and repayments to QuickBooks from a preview. (ADR-077)
 - **Company expense reports** — report personally paid expenses by period and track repayment. (ADR-076)
 - **Bank connection numbers** — save each person's phone and choose it when connecting.
 - **Category search** — type to narrow the Categorize tab's category dropdown.

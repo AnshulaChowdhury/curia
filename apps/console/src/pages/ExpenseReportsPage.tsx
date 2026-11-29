@@ -1,15 +1,16 @@
 // Company Books, Expense reports: what the owner paid personally for the company, one report per period, location and
 // account label. Drafts are built from the budget when this page opens; a submitted report is then repaid, tracked
-// here. Nothing on this page writes to QuickBooks.
+// here. A report and its repayments go to QuickBooks only when the owner sends a preview of them (ExpenseQuickBooks).
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { BooksShell } from './BooksShell.js';
 import { QboSelect } from './QboSelect.js';
+import { Preview, SendPill, SendState } from './ExpenseQuickBooks.js';
 import { formatCents, parseDollarsToCents, centsToDollarInput } from './budget-utils.js';
 import {
   ExpenseFailed, FREQUENCY_LABEL, STATE_LABEL, expenseClient,
   type BankRow, type ExpenseClient, type ExpenseOverview, type Frequency, type PaymentInput, type QboLists, type ReportDetail,
-  type ReportLine, type ReportSummary, type Warning,
+  type ReportLine, type ReportSummary, type SendPreview, type Warning,
 } from './expense-data.js';
 
 const PILL: Record<ReportSummary['state'], string> = { draft: 'pending', submitted: 'open', part_paid: 'provisional', paid: 'confirmed' };
@@ -175,9 +176,10 @@ function Lines({ report, lists, busy, onChange, onMove, onLeaveOff }: {
   );
 }
 
-function Repayment({ report, rows, busy, onPay, onRemove, onBad }: {
+function Repayment({ report, rows, busy, onPay, onRemove, onBad, onPreview, onSettle }: {
   report: ReportDetail; rows: BankRow[] | null; busy: boolean;
   onPay: (payment: PaymentInput) => void; onRemove: (paymentId: string) => void; onBad: (message: string) => void;
+  onPreview: (paymentId: string) => void; onSettle: (sendId: string, how: 'check' | 'discard') => void;
 }) {
   const owed = report.outstandingCents;
   const [amounts, setAmounts] = useState<Record<string, string>>({});
@@ -208,11 +210,21 @@ function Repayment({ report, rows, busy, onPay, onRemove, onBad }: {
                 <div>{p.bank ? p.bank.description : `Entered by hand${p.note ? `: ${p.note}` : ''}`}</div>
                 <div className="bud-hint">{day(p.paidOn)}{p.bank ? ` · ${p.bank.account}` : ''}</div>
                 {p.bank?.bookedNote && <div className="bud-hint">{p.bank.bookedNote}</div>}
+                {p.send && (
+                  <SendState send={p.send} what={`the payment of ${formatCents(p.amountCents)} on ${p.paidOn}`} busy={busy}
+                    onSettle={how => onSettle(p.send!.id, how)} />
+                )}
               </div>
               <div className="bud-row-actions">
                 <span className="exp-money">{formatCents(p.amountCents)}</span>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onRemove(p.id)}
-                  aria-label={`Remove the payment of ${formatCents(p.amountCents)} on ${p.paidOn}`}>Remove</button>
+                {!p.send && report.bill?.status === 'sent' && (
+                  <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => onPreview(p.id)}
+                    aria-label={`Preview the QuickBooks payment of ${formatCents(p.amountCents)} on ${p.paidOn}`}>Preview for QuickBooks</button>
+                )}
+                {!p.send && (
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onRemove(p.id)}
+                    aria-label={`Remove the payment of ${formatCents(p.amountCents)} on ${p.paidOn}`}>Remove</button>
+                )}
               </div>
             </li>
           ))}
@@ -274,6 +286,8 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
   const [busy, setBusy] = useState(false);
   /** A payment the server wants confirmed first. */
   const [asking, setAsking] = useState<{ payment: PaymentInput; warnings: Warning[] } | null>(null);
+  /** What would go to QuickBooks, while the owner looks at it. */
+  const [preview, setPreview] = useState<{ paymentId: string | null; shown: SendPreview } | null>(null);
 
   const owing = report !== null && report.state !== 'draft' && report.outstandingCents > 0;
   const readRows = useCallback(async () => {
@@ -303,7 +317,7 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
         }
       } else {
         setError(said(err));
-        // What the server holds may differ from what is on screen (a draft that changed): read it again.
+        // What the server holds may differ from what is on screen (a draft that changed, an unclear send): read it again.
         client.report(id).then(setReport).catch((again: unknown) => console.error('expense report failed to load', again));
       }
     } finally {
@@ -325,6 +339,29 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
         throw err;
       }
     });
+  }
+
+  /** Reads what would be posted; for a payment, from the account chosen (or the one suggested). */
+  function look(paymentId: string | null, accountId: string | null = null) {
+    void run(async () => {
+      setPreview(null);
+      const shown = paymentId === null ? await client.previewBill(id) : await client.previewPayment(id, paymentId, accountId);
+      setPreview({ paymentId, shown });
+      return client.report(id);
+    });
+  }
+  function send(confirm: string[]) {
+    if (!preview?.shown.hash) return;
+    const { paymentId, shown } = preview;
+    // Closed whatever happens: after a failure the report says where things stand, and a new preview is needed.
+    setPreview(null);
+    void run(() => (paymentId === null
+      ? client.sendBill(id, shown.hash!, confirm)
+      : client.sendPayment(id, paymentId, shown.accountId!, shown.hash!, confirm)));
+  }
+  function settle(sendId: string, how: 'check' | 'discard') {
+    setPreview(null);
+    void run(() => client.settleSend(sendId, how));
   }
 
   if (!report) {
@@ -379,11 +416,37 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
           {draft ? (
             <button type="button" className="btn btn-primary btn-sm" disabled={busy}
               onClick={() => void run(() => client.submit(id, report.lines.map(l => l.id)))}>Submit report</button>
+          ) : report.bill ? (
+            <p className="bud-hint">A report with its bill in QuickBooks cannot be reopened.</p>
           ) : report.paidCents === 0 ? (
             <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void run(() => client.reopen(id))}>Reopen</button>
           ) : <p className="bud-hint">Remove its payments to reopen this report.</p>}
         </div>
       </section>
+      {!draft && (
+        <section className="dash-card" aria-labelledby="exp-qbo-h">
+          <h2 id="exp-qbo-h" className="dash-card-title">QuickBooks</h2>
+          {report.bill ? (
+            <SendState send={report.bill} what="the bill" busy={busy} onSettle={how => settle(report.bill!.id, how)} />
+          ) : (
+            <p className="bud-hint">Not sent. It becomes a bill owed to {report.vendor?.name} in Accounts Payable.</p>
+          )}
+          <div className="bud-row-actions exp-send-row">
+            {!report.bill && (
+              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => look(null)}>Preview bill</button>
+            )}
+            {(report.bill || report.payments.some(p => p.send)) && (
+              <button type="button" className="btn btn-secondary btn-sm" disabled={busy}
+                onClick={() => { setPreview(null); void run(() => client.refreshQuickBooks(id)); }}>Refresh from QuickBooks</button>
+            )}
+          </div>
+        </section>
+      )}
+      {preview && (
+        <Preview key={`${preview.paymentId}-${preview.shown.hash}`} preview={preview.shown} busy={busy} onSend={send}
+          onAccount={accountId => look(preview.paymentId, accountId)} onCancel={() => setPreview(null)}
+          onLink={qboId => { const paymentId = preview.paymentId!; setPreview(null); void run(() => client.linkPayment(id, paymentId, qboId)); }} />
+      )}
       {asking && (
         <div className="dash-card" role="alertdialog" aria-labelledby="exp-ask-h">
           <h2 id="exp-ask-h" className="dash-card-title">Check before recording</h2>
@@ -399,7 +462,7 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
         </div>
       )}
       {!draft && (
-        <Repayment report={report} rows={rows} busy={busy} onPay={pay} onBad={setError}
+        <Repayment report={report} rows={rows} busy={busy} onPay={pay} onBad={setError} onPreview={look} onSettle={settle}
           onRemove={paymentId => void run(() => client.removePayment(id, paymentId))} />
       )}
     </>
@@ -479,6 +542,7 @@ export function ExpenseReports({ client = expenseClient }: { client?: ExpenseCli
                     <td data-label="Outstanding" className="bud-right exp-nowrap">{formatCents(r.outstandingCents)}</td>
                     <td data-label="Status">
                       <Status report={r} />
+                      {r.billStatus && <div><SendPill status={r.billStatus} /></div>}
                       {r.changedCount > 0 && <div className="bud-err">{r.changedCount} changed in the budget</div>}
                     </td>
                   </tr>

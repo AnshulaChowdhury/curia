@@ -1,5 +1,5 @@
-// expense-reports.ts — company expenses and their reports (ADR-076), owner only. Nothing here writes to QuickBooks, and
-// nothing is reachable by an agent.
+// expense-reports.ts — company expenses and their reports (ADR-076, ADR-077), owner only. Only the send
+// calls write to QuickBooks, one entry each, and nothing is reachable by an agent.
 //
 //   GET    /api/budget/company-categories              — { categories[] }: the company-expense categories
 //   PUT    /api/budget/company-categories/:id          — { locationId?, classId?, accountId?, taxCodeId? }: mark it, set choices
@@ -20,7 +20,16 @@
 //   POST   /api/books/expense-reports/:id/payments     — { batchId, rowId, amountCents } or { amountCents, paidOn, note }
 //   DELETE /api/books/expense-reports/:id/payments/:paymentId
 //
-// A payment that needs checking first answers 409 with { warnings[] }; sending it again with { confirm: [kinds] } records it.
+//   POST   /api/books/expense-reports/:id/bill/preview        — { preview }: exactly what would be sent
+//   POST   /api/books/expense-reports/:id/bill/send           — { hash, confirm? }: send the previewed bill
+//   POST   /api/books/expense-reports/:id/payments/:paymentId/preview — { accountId? }
+//   POST   /api/books/expense-reports/:id/payments/:paymentId/send    — { accountId, hash, confirm? }
+//   POST   /api/books/expense-reports/:id/payments/:paymentId/link    — { qboId }: record one already in QuickBooks
+//   POST   /api/books/expense-sends/:id/check | /discard      — an attempt without a clear answer, or one removed there
+//   POST   /api/books/expense-reports/:id/quickbooks-refresh  — read its entries back and note what differs
+//
+// A payment or a send that needs checking first answers 409 with { warnings[] }; calling again with { confirm: [kinds] }
+// goes ahead.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Logger } from '../../../logger.js';
@@ -28,6 +37,7 @@ import { ExpenseError } from '../../../expenses/common.js';
 import type { ExpenseStore } from '../../../expenses/expense-store.js';
 import type { PaymentStore } from '../../../expenses/payment-store.js';
 import type { ExpenseQboLists } from '../../../expenses/qbo-lists.js';
+import type { ExpenseSender } from '../../../expenses/qbo-send.js';
 import { assertSecret, type SessionStore } from '../session-auth.js';
 import { isUuid } from '../../../util/uuid.js';
 
@@ -37,6 +47,7 @@ export interface ExpenseReportRouteOptions {
     | 'updateReport' | 'updateLine' | 'leaveOff' | 'restore' | 'moveLine' | 'submit' | 'reopen'>;
   payments: Pick<PaymentStore, 'applyBankRow' | 'addManual' | 'remove' | 'bankRows'>;
   lists: Pick<ExpenseQboLists, 'lists' | 'pick'>;
+  sender: Pick<ExpenseSender, 'previewBill' | 'sendBill' | 'previewPayment' | 'sendPayment' | 'link' | 'check' | 'discard' | 'refresh'>;
   webAppBootstrapSecret: string | undefined;
   sessions: SessionStore;
 }
@@ -45,8 +56,10 @@ type Body = Record<string, unknown>;
 type Params = { id: string; lineId: string; paymentId: string };
 
 export async function expenseReportRoutes(app: FastifyInstance, options: ExpenseReportRouteOptions): Promise<void> {
-  const { logger, expenses, payments, lists, webAppBootstrapSecret, sessions } = options;
+  const { logger, expenses, payments, lists, sender, webAppBootstrapSecret, sessions } = options;
   const RATE = { bodyLimit: 64 * 1024, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } };
+  /** Calls that read or write QuickBooks. */
+  const SLOW = { bodyLimit: 16 * 1024, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
 
   /** Runs one owner-only call: the session check, and the ids in the path, come first. */
   const handle = (act: (params: Params, body: Body) => Promise<object>) =>
@@ -128,4 +141,14 @@ export async function expenseReportRoutes(app: FastifyInstance, options: Expense
     after(id, body['batchId'] !== undefined ? payments.applyBankRow(id, body) : payments.addManual(id, body))));
   app.delete('/api/books/expense-reports/:id/payments/:paymentId', RATE, handle(async ({ id, paymentId }) =>
     after(id, payments.remove(id, paymentId))));
+
+  const PAYMENT = '/api/books/expense-reports/:id/payments/:paymentId';
+  app.post('/api/books/expense-reports/:id/bill/preview', SLOW, handle(async ({ id }) => ({ preview: await sender.previewBill(id) })));
+  app.post('/api/books/expense-reports/:id/bill/send', SLOW, handle(async ({ id }, body) => after(id, sender.sendBill(id, body))));
+  app.post(`${PAYMENT}/preview`, SLOW, handle(async ({ id, paymentId }, body) => ({ preview: await sender.previewPayment(id, paymentId, body) })));
+  app.post(`${PAYMENT}/send`, SLOW, handle(async ({ id, paymentId }, body) => after(id, sender.sendPayment(id, paymentId, body))));
+  app.post(`${PAYMENT}/link`, SLOW, handle(async ({ id, paymentId }, body) => after(id, sender.link(id, paymentId, body))));
+  app.post('/api/books/expense-sends/:id/check', SLOW, handle(async ({ id }) => { await sender.check(id); return ok; }));
+  app.post('/api/books/expense-sends/:id/discard', SLOW, handle(async ({ id }) => { await sender.discard(id); return ok; }));
+  app.post('/api/books/expense-reports/:id/quickbooks-refresh', SLOW, handle(async ({ id }) => after(id, sender.refresh(id))));
 }
