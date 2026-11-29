@@ -17,16 +17,17 @@ async function build() {
     updateLine: vi.fn(), setLabelVendor: vi.fn(),
   };
   const payments = { applyBankRow: vi.fn(), addManual: vi.fn(), bankRows: vi.fn().mockResolvedValue([]) };
+  const sender = { sendBill: vi.fn(), previewBill: vi.fn().mockResolvedValue({ hash: 'h' }), previewPayment: vi.fn(), check: vi.fn() };
   const lists = {
     lists: vi.fn(),
     pick: vi.fn(async (_kind: string, id: unknown) => (id === undefined || id === null ? id : { id: String(id), name: `Name ${String(id)}` })),
   };
   const app = Fastify();
   await app.register(expenseReportRoutes, {
-    logger, expenses: expenses as never, payments: payments as never, lists: lists as never,
+    logger, expenses: expenses as never, payments: payments as never, lists: lists as never, sender: sender as never,
     webAppBootstrapSecret: SECRET, sessions: new Map() as SessionStore,
   });
-  return { app, expenses, payments };
+  return { app, expenses, payments, sender };
 }
 
 describe('expense report routes', () => {
@@ -54,6 +55,17 @@ describe('expense report routes', () => {
     await app.inject({ method: 'POST', url, headers, payload: { amountCents: 5, paidOn: '2031-01-02' } });
     expect(payments.addManual).toHaveBeenCalledWith(ID, { amountCents: 5, paidOn: '2031-01-02' });
     expect(payments.applyBankRow).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing for a caller who is not signed in, and passes the previewed fingerprint on', async () => {
+    const { app, sender } = await build();
+    const url = `/api/books/expense-reports/${ID}/bill/send`;
+    expect((await app.inject({ method: 'POST', url, payload: { hash: 'h' } })).statusCode).toBe(401);
+    expect(sender.sendBill).not.toHaveBeenCalled();
+    expect((await app.inject({ method: 'POST', url: `/api/books/expense-reports/${ID}/bill/preview`, headers })).json()).toEqual({ preview: { hash: 'h' } });
+    expect(sender.sendBill).not.toHaveBeenCalled();
+    await app.inject({ method: 'POST', url, headers, payload: { hash: 'h', confirm: ['similar_bill'] } });
+    expect(sender.sendBill).toHaveBeenCalledWith(ID, { hash: 'h', confirm: ['similar_bill'] });
   });
 
   it('needs a vendor id to set a payee, and hides an unexpected failure', async () => {

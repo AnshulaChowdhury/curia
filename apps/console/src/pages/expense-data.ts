@@ -22,9 +22,29 @@ export interface CategoryChoices { locationId?: string | null; classId?: string 
 export type ReportState = 'draft' | 'submitted' | 'part_paid' | 'paid';
 export const STATE_LABEL: Record<ReportState, string> = { draft: 'Draft', submitted: 'Submitted', part_paid: 'Part paid', paid: 'Paid' };
 
+export type SendStatus = 'sending' | 'unclear' | 'sent' | 'mismatch' | 'gone';
+export const SEND_LABEL: Record<SendStatus, string> = {
+  sending: 'No answer yet', unclear: 'Needs checking', sent: 'In QuickBooks', mismatch: 'Differs in QuickBooks', gone: 'Removed in QuickBooks',
+};
+/** Something sent to QuickBooks, or linked to an entry already there. */
+export interface SendInfo {
+  id: string; status: SendStatus; linked: boolean; docNumber: string; qboId: string | null; problem: string | null; attemptedAt: string;
+}
+/** What would be posted to QuickBooks, shown before anything is. */
+export interface SendPreview {
+  kind: 'bill' | 'bill_payment';
+  company: string | null; environment: string | null; vendor: string; date: string; docNumber: string; totalCents: number;
+  lines: Array<{ text: string; amountCents: number }>;
+  payload: object | null; hash: string | null;
+  blockers: string[]; warnings: Warning[]; notes: string[];
+  accounts: Array<Ref & { card: boolean }>; accountId: string | null;
+  links: Array<{ qboId: string; date: string; totalCents: number; docNumber: string }>;
+}
+
 export interface ReportSummary {
   id: string; number: number; periodStart: string; periodEnd: string; location: Ref; label: Ref | null; vendor: Ref | null; billDate: string;
   state: ReportState; totalCents: number; paidCents: number; outstandingCents: number; lineCount: number; changedCount: number;
+  billStatus: SendStatus | null;
 }
 
 export interface ReportLine {
@@ -37,9 +57,12 @@ export interface ReportLine {
 export interface ReportPayment {
   id: string; amountCents: number; paidOn: string; note: string;
   bank: { batchId: string; rowId: string; account: string; description: string; amountCents: number; bookedNote: string | null } | null;
+  send: SendInfo | null;
 }
 
-export interface ReportDetail extends ReportSummary { ownVendor: boolean; ownBillDate: boolean; lines: ReportLine[]; payments: ReportPayment[] }
+export interface ReportDetail extends ReportSummary {
+  ownVendor: boolean; ownBillDate: boolean; lines: ReportLine[]; payments: ReportPayment[]; bill: SendInfo | null;
+}
 
 export interface ExpenseOverview {
   settings: { frequency: Frequency; startDate: string };
@@ -82,6 +105,7 @@ export function createExpenseClient(f: Fetcher = apiFetch) {
   }
   const reportPath = (id: string) => `/api/books/expense-reports/${encodeURIComponent(id)}`;
   const linePath = (id: string, lineId: string) => `${reportPath(id)}/lines/${encodeURIComponent(lineId)}`;
+  const paymentPath = (id: string, paymentId: string) => `${reportPath(id)}/payments/${encodeURIComponent(paymentId)}`;
   const categoryPath = (id: string) => `/api/budget/company-categories/${encodeURIComponent(id)}`;
   const one = async (path: string, method: string, body?: unknown) => (await call<{ report: ReportDetail }>(path, method, body)).report;
 
@@ -107,6 +131,17 @@ export function createExpenseClient(f: Fetcher = apiFetch) {
     bankRows: async () => (await call<{ rows: BankRow[] }>('/api/books/expense-bank-rows')).rows,
     pay: (id: string, payment: PaymentInput) => one(`${reportPath(id)}/payments`, 'POST', payment),
     removePayment: (id: string, paymentId: string) => one(`${reportPath(id)}/payments/${encodeURIComponent(paymentId)}`, 'DELETE'),
+    previewBill: async (id: string) => (await call<{ preview: SendPreview }>(`${reportPath(id)}/bill/preview`, 'POST')).preview,
+    sendBill: (id: string, hash: string, confirm: string[]) => one(`${reportPath(id)}/bill/send`, 'POST', { hash, confirm }),
+    previewPayment: async (id: string, paymentId: string, accountId: string | null) =>
+      (await call<{ preview: SendPreview }>(`${paymentPath(id, paymentId)}/preview`, 'POST', accountId ? { accountId } : {})).preview,
+    sendPayment: (id: string, paymentId: string, accountId: string, hash: string, confirm: string[]) =>
+      one(`${paymentPath(id, paymentId)}/send`, 'POST', { accountId, hash, confirm }),
+    linkPayment: (id: string, paymentId: string, qboId: string) => one(`${paymentPath(id, paymentId)}/link`, 'POST', { qboId }),
+    settleSend: async (sendId: string, how: 'check' | 'discard'): Promise<void> => {
+      await call(`/api/books/expense-sends/${encodeURIComponent(sendId)}/${how}`, 'POST');
+    },
+    refreshQuickBooks: (id: string) => one(`${reportPath(id)}/quickbooks-refresh`, 'POST'),
   };
 }
 

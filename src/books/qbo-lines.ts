@@ -126,8 +126,21 @@ export async function loadQboLines(
   accounts: readonly ServiceAccountInfo[],
   window: { start: string; end: string },
 ): Promise<ServiceQboLine[]> {
+  mustBeDays(window);                    // before anything is asked of QuickBooks
+  return linesInWindow(qbo, await accountMap(qbo, accounts), window);
+}
+
+function mustBeDays(window: { start: string; end: string }): void {
   if (!DAY.test(window.start) || !DAY.test(window.end)) throw new Error('The QuickBooks window must be two YYYY-MM-DD dates');
-  const ours = await accountMap(qbo, accounts);
+}
+
+/** The same, for accounts already known by their QuickBooks ids. */
+export async function linesInWindow(
+  qbo: QboQueryPort,
+  ours: ReadonlyMap<string, string>,
+  window: { start: string; end: string },
+): Promise<ServiceQboLine[]> {
+  mustBeDays(window);
   const lines: ServiceQboLine[] = [];
   for (const entity of ENTITIES) {
     for (const tx of await queryAll<Tx>(qbo, entity, ` where TxnDate >= '${window.start}' and TxnDate <= '${window.end}'`)) {

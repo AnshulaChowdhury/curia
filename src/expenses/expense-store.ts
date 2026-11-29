@@ -28,6 +28,20 @@ export interface ExpenseSettings { frequency: Frequency; startDate: string }
 
 export type ReportState = 'draft' | 'submitted' | 'part_paid' | 'paid';
 
+export type SendStatus = 'sending' | 'unclear' | 'sent' | 'mismatch' | 'gone';
+
+/** Something sent to QuickBooks, or linked to an entry already there. */
+export interface SendInfo {
+  id: string;
+  status: SendStatus;
+  /** True when the entry was already in QuickBooks and was recorded, not sent. */
+  linked: boolean;
+  docNumber: string;
+  qboId: string | null;
+  problem: string | null;
+  attemptedAt: string;
+}
+
 export interface ReportSummary {
   id: string;
   number: number;
@@ -46,6 +60,8 @@ export interface ReportSummary {
   lineCount: number;
   /** Lines of a submitted report whose budget category has since changed. */
   changedCount: number;
+  /** Where its bill stands in QuickBooks; null when it has not been sent. */
+  billStatus: SendStatus | null;
 }
 
 export interface ReportLine extends Record<LineRefKey, Ref | null> {
@@ -74,6 +90,8 @@ export interface ReportPayment {
   note: string;
   /** The bank row it came from; null when entered by hand. */
   bank: { batchId: string; rowId: string; account: string; description: string; amountCents: number; bookedNote: string | null } | null;
+  /** The bill payment that carries it in QuickBooks, if any. */
+  send: SendInfo | null;
 }
 
 export interface ReportDetail extends ReportSummary {
@@ -82,6 +100,8 @@ export interface ReportDetail extends ReportSummary {
   ownBillDate: boolean;
   lines: ReportLine[];
   payments: ReportPayment[];
+  /** Its bill in QuickBooks, if sent. */
+  bill: SendInfo | null;
 }
 
 export interface ExpenseOverview {
@@ -99,6 +119,18 @@ export interface ExpenseOverview {
 
 const ref = (id: string | null, name: string | null): Ref | null => (id !== null && name !== null ? { id, name } : null);
 
+/** A send as selected with `sendColumns`. */
+interface SendRow {
+  send_id: string | null; send_status: SendStatus | null; send_linked: boolean | null; send_doc: string | null;
+  send_qbo_id: string | null; send_problem: string | null; send_at: Date | null;
+}
+const sendColumns = (s: string): string => `${s}.id AS send_id, ${s}.status AS send_status, ${s}.linked AS send_linked, ${s}.doc_number AS send_doc,
+  ${s}.qbo_id AS send_qbo_id, ${s}.problem AS send_problem, ${s}.attempted_at AS send_at`;
+const toSend = (r: SendRow): SendInfo | null => (r.send_id === null ? null : {
+  id: r.send_id, status: r.send_status!, linked: r.send_linked!, docNumber: r.send_doc!, qboId: r.send_qbo_id, problem: r.send_problem,
+  attemptedAt: r.send_at!.toISOString(),
+});
+
 interface Candidate {
   transaction_id: string; txn_date: string; account: string; payee: string; description: string; amount_cents: number;
   category_id: string; category_name: string; location_id: string; location_name: string;
@@ -112,6 +144,7 @@ interface ReportRow {
   submitted_vendor_id: string | null; submitted_vendor_name: string | null; submitted_bill_date: string | null;
   label_vendor_id: string | null; label_vendor_name: string | null;
   total_cents: string; paid_cents: string; line_count: string; latest: string | null; changed: string;
+  bill_status: SendStatus | null;
 }
 
 /** A submitted line whose transaction no longer sits where it did. */
@@ -121,7 +154,8 @@ const REPORTS = `SELECT r.id, r.number, r.period_start::text, r.period_end::text
     r.status, r.vendor_id, r.vendor_name, r.bill_date::text, r.submitted_vendor_id, r.submitted_vendor_name, r.submitted_bill_date::text,
     lv.vendor_id AS label_vendor_id, lv.vendor_name AS label_vendor_name, r.total_cents::text, r.paid_cents::text,
     count(line.id)::text AS line_count, max(line.txn_date)::text AS latest,
-    (count(line.id) FILTER (WHERE r.status = 'submitted' AND ${CHANGED}))::text AS changed
+    (count(line.id) FILTER (WHERE r.status = 'submitted' AND ${CHANGED}))::text AS changed,
+    (SELECT s.status FROM expense_sends s WHERE s.report_id = r.id) AS bill_status
   FROM expense_reports r
   LEFT JOIN expense_label_vendors lv ON lv.label_id = r.label_id
   LEFT JOIN expense_report_lines line ON line.report_id = r.id
@@ -150,6 +184,7 @@ function toSummary(r: ReportRow): ReportSummary {
     outstandingCents: total - paid,
     lineCount: Number(r.line_count),
     changedCount: Number(r.changed),
+    billStatus: r.bill_status,
   };
 }
 
@@ -159,6 +194,7 @@ const groupKey = (p: Period, locationId: string, labelId: string | null): string
 function asCallerError(err: unknown): unknown {
   const e = err as { code?: string; constraint?: string };
   if (e.constraint === 'expense_report_locked') return new ExpenseError('That report is submitted: reopen it to change it', 'conflict');
+  if (e.constraint === 'expense_report_sent') return new ExpenseError('Its bill is in QuickBooks: remove it there before reopening the report', 'conflict');
   if (e.constraint === 'expense_reports_one_draft') return new ExpenseError('There is already a draft for that period', 'conflict');
   return err;
 }
@@ -450,15 +486,17 @@ export class ExpenseStore {
 
   async report(id: string): Promise<ReportDetail> {
     const { row, summary } = await this.summaryIn(this.pool, id);
-    const [lines, payments] = await Promise.all([
+    const [lines, bill, payments] = await Promise.all([
       this.linesIn(this.pool, id),
-      this.pool.query<{
+      this.pool.query<SendRow>(`SELECT ${sendColumns('s')} FROM expense_sends s WHERE s.report_id = $1`, [id]),
+      this.pool.query<SendRow & {
         id: string; amount_cents: string; paid_on: string; note: string; batch_id: string | null; row_id: string | null;
         account: string | null; description: string | null; bank_cents: string | null; booked_note: string | null;
       }>(
         `SELECT p.id, p.amount_cents::text, p.paid_on::text, p.note, b.batch_id, b.row_id, b.account, b.description,
-                b.amount_cents::text AS bank_cents, b.booked_note
+                b.amount_cents::text AS bank_cents, b.booked_note, ${sendColumns('s')}
          FROM expense_payments p LEFT JOIN expense_bank_payments b ON b.id = p.bank_payment_id
+         LEFT JOIN expense_sends s ON s.id = p.send_id
          WHERE p.report_id = $1 ORDER BY p.paid_on, p.created_at, p.id`, [id]),
     ]);
     return {
@@ -466,7 +504,9 @@ export class ExpenseStore {
       ownVendor: row.status === 'draft' && row.vendor_id !== null,
       ownBillDate: row.status === 'draft' && row.bill_date !== null,
       lines,
+      bill: bill.rows[0] ? toSend(bill.rows[0]) : null,
       payments: payments.rows.map(p => ({
+        send: toSend(p),
         id: p.id,
         amountCents: Number(p.amount_cents),
         paidOn: p.paid_on,

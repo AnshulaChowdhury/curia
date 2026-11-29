@@ -172,6 +172,21 @@ describe('QboConnection', () => {
     expect(JSON.stringify(await conn.status())).not.toMatch(/acc-1|ref-1/);
   });
 
+  it('starts no further try once the caller\'s time is up, and hands the signal to each request', async () => {
+    const stop = new AbortController();
+    const seen: Array<AbortSignal | undefined> = [];
+    const v = vault();
+    const s = script({ status: 200, body: tokenBody('1') }, { status: 503 });
+    const conn = new QboConnection(SETTINGS, v, createSilentLogger(), async (url, init) => {
+      seen.push(init.signal);
+      return s.fetchFn(url, init);
+    }, () => 1_000_000, async () => { stop.abort(); });
+    await connect(conn, v);
+    await expect(conn.api('POST', 'bill', {}, {}, stop.signal)).rejects.toThrow(/abort/i);
+    expect(s.calls).toHaveLength(2);                 // the token exchange and one try
+    expect(seen[1]).toBe(stop.signal);
+  });
+
   describe('settings entered on the page', () => {
     const form = { clientId: 'newid1234', clientSecret: 'newsecret', redirectUri: 'https://curia.test/books/qbo-callback', environment: 'production' };
 

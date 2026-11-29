@@ -1,5 +1,5 @@
 // qbo-lists.ts — the QuickBooks lists an expense report is filled in from: locations, classes, expense accounts, tax
-// codes and vendors. Read-only, through Curia's one QuickBooks connection. A choice is accepted only if it is in the
+// codes and vendors, and the bank and card accounts a repayment can come from. Read-only, through Curia's one QuickBooks connection. A choice is accepted only if it is in the
 // live list, and its name is stored with it, so reports still read properly when QuickBooks is unreachable.
 
 import type { Logger } from '../logger.js';
@@ -12,7 +12,10 @@ import type { Ref } from './expense-store.js';
 export const LIST_KINDS = ['locations', 'classes', 'expenseAccounts', 'taxCodes', 'vendors'] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
 
-export type QboLists = { connected: boolean; message: string | null } & Record<ListKind, Ref[]>;
+/** A bank or credit card account money is paid from. */
+export type PaymentAccount = Ref & { card: boolean };
+
+export type QboLists = { connected: boolean; message: string | null; paymentAccounts: PaymentAccount[] } & Record<ListKind, Ref[]>;
 
 /** QuickBooks calls a location a "Department". */
 const ENTITY: Record<ListKind, string> = { locations: 'Department', classes: 'Class', expenseAccounts: 'Account', taxCodes: 'TaxCode', vendors: 'Vendor' };
@@ -23,7 +26,10 @@ const FRESH_MS = 60_000;
 interface Entry { Id?: string; Name?: string; FullyQualifiedName?: string; DisplayName?: string; Active?: boolean; AccountType?: string }
 
 const empty = (message: string): QboLists =>
-  ({ connected: false, message, locations: [], classes: [], expenseAccounts: [], taxCodes: [], vendors: [] });
+  ({ connected: false, message, locations: [], classes: [], expenseAccounts: [], taxCodes: [], vendors: [], paymentAccounts: [] });
+
+const named = (r: Entry): Ref => ({ id: r.Id!, name: (r.DisplayName ?? r.FullyQualifiedName ?? r.Name ?? r.Id!).slice(0, 200) });
+const byName = (a: Ref, b: Ref): number => a.name.localeCompare(b.name);
 
 export class ExpenseQboLists {
   private cached: { at: number; lists: QboLists } | null = null;
@@ -38,8 +44,18 @@ export class ExpenseQboLists {
   async lists(): Promise<QboLists> {
     if (this.cached && this.now() - this.cached.at < FRESH_MS) return this.cached.lists;
     try {
-      const found = await Promise.all(LIST_KINDS.map(async kind => [kind, await this.read(kind)] as const));
-      const lists = { connected: true, message: null, ...Object.fromEntries(found) } as QboLists;
+      const found = await Promise.all(LIST_KINDS.map(async kind => [kind, await this.read(ENTITY[kind])] as const));
+      const rows = Object.fromEntries(found) as Record<ListKind, Entry[]>;
+      const lists = {
+        connected: true,
+        message: null,
+        ...Object.fromEntries(LIST_KINDS.map(kind => [kind, rows[kind]
+          .filter(r => !(kind === 'expenseAccounts' && NOT_SPENDING.has(r.AccountType ?? '')))
+          .map(named).sort(byName)])),
+        paymentAccounts: rows.expenseAccounts
+          .filter(r => r.AccountType === 'Bank' || r.AccountType === 'Credit Card')
+          .map(r => ({ ...named(r), card: r.AccountType === 'Credit Card' })).sort(byName),
+      } as QboLists;
       this.cached = { at: this.now(), lists };
       return lists;
     } catch (err) {
@@ -49,12 +65,9 @@ export class ExpenseQboLists {
     }
   }
 
-  private async read(kind: ListKind): Promise<Ref[]> {
-    const rows = await queryAll<Entry>(this.qbo, ENTITY[kind]);
-    return rows
-      .filter(r => r.Id && r.Active !== false && !(kind === 'expenseAccounts' && NOT_SPENDING.has(r.AccountType ?? '')))
-      .map(r => ({ id: r.Id!, name: (r.DisplayName ?? r.FullyQualifiedName ?? r.Name ?? r.Id!).slice(0, 200) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+  /** The active entries of one kind. */
+  private async read(entity: string): Promise<Entry[]> {
+    return (await queryAll<Entry>(this.qbo, entity)).filter(r => r.Id && r.Active !== false);
   }
 
   /** The choice with this id, from the live list; null clears a choice, and undefined leaves it as it is. */

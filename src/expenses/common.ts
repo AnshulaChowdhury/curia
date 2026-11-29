@@ -3,10 +3,15 @@
 
 import type { DbPool, DbPoolClient } from '../db/connection.js';
 
-/** Something to confirm before a payment is recorded. */
-export interface PaymentWarning {
-  kind: 'already_booked' | 'offered_to_agent' | 'duplicate';
+/** Something to confirm before going ahead. */
+export interface ExpenseWarning {
+  kind: string;
   message: string;
+}
+
+/** Something to confirm before a payment is recorded. */
+export interface PaymentWarning extends ExpenseWarning {
+  kind: 'already_booked' | 'offered_to_agent' | 'duplicate';
 }
 
 export class ExpenseError extends Error {
@@ -14,7 +19,7 @@ export class ExpenseError extends Error {
     message: string,
     readonly kind: 'invalid' | 'not_found' | 'conflict' = 'invalid',
     /** Set when the caller may go ahead by confirming these. */
-    readonly warnings?: PaymentWarning[],
+    readonly warnings?: ExpenseWarning[],
   ) {
     super(message);
   }

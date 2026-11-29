@@ -11,7 +11,7 @@ import { CompanyRow, CompanyTick, useCompanyExpenses, type CompanyClient } from 
 import { ExpenseReports, ReportView } from './ExpenseReportsPage.js';
 import {
   createExpenseClient, ExpenseFailed,
-  type ExpenseClient, type ExpenseOverview, type QboLists, type ReportDetail,
+  type ExpenseClient, type ExpenseOverview, type QboLists, type ReportDetail, type SendInfo, type SendPreview,
 } from './expense-data.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,6 +27,7 @@ const report = (over: Partial<ReportDetail> = {}): ReportDetail => ({
   id: 'r1', number: 7, periodStart: '2031-03-01', periodEnd: '2031-03-31', location: { id: 'l1', name: 'Invented Shop' },
   label: { id: 'j', name: 'Joint' }, vendor: { id: 'v1', name: 'Invented Person' }, billDate: '2031-03-20', state: 'draft',
   totalCents: 12_500, paidCents: 0, outstandingCents: 12_500, lineCount: 1, changedCount: 0, ownVendor: false, ownBillDate: false,
+  billStatus: null, bill: null,
   lines: [{
     id: 'n1', transactionId: 'x1', date: '2031-03-20', account: 'Invented Card', payee: '<b>Hardware</b>', description: '', amountCents: 12_500,
     categoryName: 'Shop supplies', expenseAccount: { id: 'a1', name: 'Supplies' }, taxCode: { id: 't1', name: 'Sales tax' }, qboClass: null,
@@ -184,6 +185,90 @@ describe('Expense reports page', () => {
     expect(pay).toHaveBeenLastCalledWith('r1', { batchId: 'ab', rowId: 'p1', amountCents: 4_000, confirm: ['already_booked'] });
     expect(host.textContent).not.toContain('Check before recording');
     quiet.mockRestore();
+  });
+});
+
+const sent = (over: Partial<SendInfo> = {}): SendInfo =>
+  ({ id: 's1', status: 'sent', linked: false, docNumber: 'CE-7-abc', qboId: '501', problem: null, attemptedAt: '2031-04-01T00:00:00Z', ...over });
+
+const preview = (over: Partial<SendPreview> = {}): SendPreview => ({
+  kind: 'bill', company: 'Invented Company', environment: 'production', vendor: 'Invented Person', date: '2031-03-20', docNumber: 'CE-7-abc',
+  totalCents: 12_500, lines: [{ text: '2031-03-20 Hardware · Supplies', amountCents: 12_500 }], payload: { DocNumber: 'CE-7-abc' }, hash: 'h1',
+  blockers: [], warnings: [], notes: [], accounts: [], accountId: null, links: [], ...over,
+});
+
+describe('sending to QuickBooks', () => {
+  const submitted = (over: Partial<ReportDetail> = {}) => report({ state: 'submitted', ...over });
+  const sendButton = (host: HTMLElement, what = 'bill') =>
+    [...host.querySelectorAll('button')].find(b => b.textContent === `Send ${what} to QuickBooks`) as HTMLButtonElement | undefined;
+
+  it('sends only from a preview, after what needs checking is ticked', async () => {
+    const sendBill = vi.fn(async () => submitted({ bill: sent() }));
+    const client = fake({
+      report: vi.fn(async () => submitted()), sendBill,
+      previewBill: vi.fn(async () => preview({ warnings: [{ kind: 'similar_bill', message: 'A bill like this is there' }] })),
+    });
+    const { host, click } = await show(<ReportView id="r1" lists={lists} client={client} onBack={() => {}} />);
+    expect(sendButton(host)).toBeUndefined();
+    await click('Preview bill');
+    expect(host.textContent).toContain('Invented Company');
+    expect(host.textContent).toContain('your live books');
+    expect(sendButton(host)!.disabled).toBe(true);
+    expect(sendBill).not.toHaveBeenCalled();
+    await act(async () => { host.querySelector<HTMLInputElement>('.exp-preview input[type="checkbox"]')!.click(); });
+    await click('Send bill to QuickBooks');
+    expect(sendBill).toHaveBeenCalledWith('r1', 'h1', ['similar_bill']);
+    expect(host.textContent).toContain('In QuickBooks');
+    expect(host.textContent).toContain('cannot be reopened');
+    expect(sendButton(host)).toBeUndefined();
+  });
+
+  it('cannot send what is blocked, and cancelling sends nothing', async () => {
+    const sendBill = vi.fn();
+    const client = fake({ report: vi.fn(async () => submitted()), sendBill, previewBill: vi.fn(async () => preview({ payload: null, hash: null, blockers: ['No longer in QuickBooks: class'] })) });
+    const { host, click } = await show(<ReportView id="r1" lists={lists} client={client} onBack={() => {}} />);
+    await click('Preview bill');
+    expect(sendButton(host)!.disabled).toBe(true);
+    expect(host.textContent).toContain('No longer in QuickBooks');
+    await click('Cancel');
+    expect(host.querySelector('.exp-preview')).toBeNull();
+    expect(sendBill).not.toHaveBeenCalled();
+  });
+
+  it('offers to check or drop an attempt with no clear answer, never to send it again unseen', async () => {
+    const settleSend = vi.fn(async () => {});
+    const client = fake({ report: vi.fn(async () => submitted({ bill: sent({ status: 'unclear', qboId: null, problem: 'No answer' }) })), settleSend });
+    const { host, click } = await show(<ReportView id="r1" lists={lists} client={client} onBack={() => {}} />);
+    expect(host.textContent).toContain('Needs checking');
+    expect(host.querySelector('button[aria-label="Drop this attempt: the bill"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Send again');
+    await click('Check QuickBooks: the bill');
+    expect(settleSend).toHaveBeenCalledWith('s1', 'check');
+  });
+
+  it('previews a payment again for the account chosen, and can link the one already there', async () => {
+    const payment = { id: 'p1', amountCents: 4_000, paidOn: '2031-04-05', note: '', bank: null, send: null };
+    const accounts = [{ id: '35', name: 'Chequing', card: false }];
+    const previewPayment = vi.fn(async (_id: string, _pid: string, accountId: string | null) => preview({
+      kind: 'bill_payment', accounts, accountId, hash: accountId ? 'h2' : null, payload: accountId ? {} : null,
+      blockers: accountId ? [] : ['Choose the account it was paid from'], links: [{ qboId: '77', date: '2031-04-05', totalCents: 4_000, docNumber: '' }],
+    }));
+    const unsent = () => submitted({ bill: sent(), payments: [payment], paidCents: 4_000, outstandingCents: 8_500 });
+    const sendPayment = vi.fn(async () => unsent());
+    const linkPayment = vi.fn(async () => unsent());
+    const client = fake({ report: vi.fn(async () => unsent()), previewPayment, sendPayment, linkPayment });
+    const { host, click, choose } = await show(<ReportView id="r1" lists={lists} client={client} onBack={() => {}} />);
+    const look = 'Preview the QuickBooks payment of $40.00 on 2031-04-05';
+    await click(look);
+    expect(previewPayment).toHaveBeenLastCalledWith('r1', 'p1', null);
+    expect(sendButton(host, 'bill payment')!.disabled).toBe(true);
+    await choose('Paid from', '35');
+    expect(previewPayment).toHaveBeenLastCalledWith('r1', 'p1', '35');
+    await click('Send bill payment to QuickBooks');
+    expect(sendPayment).toHaveBeenCalledWith('r1', 'p1', '35', 'h2', []);
+    await click(look);
+    await click('Link QuickBooks entry 77');
+    expect(linkPayment).toHaveBeenCalledWith('r1', 'p1', '77');
   });
 });
 

@@ -35,12 +35,14 @@ export interface BankRow {
 interface Copy {
   batch_id: string; row_id: string; account: string; date: string; description: string; fitid: string;
   cents: string | null; decision: string; result_status: string | null; offered: boolean; qbo_status: string | null;
+  result_entity: string | null; result_id: string | null;
 }
 
 const COPY = `r.batch_id, r.row_id, COALESCE(r.data ->> 'account', '') AS account, COALESCE(r.data ->> 'date', '') AS date,
   COALESCE(r.data ->> 'description', '') AS description, COALESCE(r.data ->> 'fitid', '') AS fitid,
   books_row_cents(r.data ->> 'amount')::text AS cents, r.decision, r.result ->> 'status' AS result_status,
-  r.offered_at IS NOT NULL AS offered, r.data ->> 'qbo_status' AS qbo_status`;
+  r.offered_at IS NOT NULL AS offered, r.data ->> 'qbo_status' AS qbo_status,
+  r.result ->> 'entity' AS result_entity, r.result ->> 'qbo_id' AS result_id`;
 
 interface BankPaymentRow {
   id: string; batch_id: string; row_id: string; fitid: string | null; account: string;
@@ -65,6 +67,32 @@ function stateOf(copies: Copy[]): { waiting: boolean; booked: string | null; han
 }
 
 const HANDED = 'This row was approved earlier and may have reached the books agent: check QuickBooks';
+
+/** What the batches say about an applied bank payment now, which can be more than when it was applied. */
+export interface BankState {
+  /** Why QuickBooks may already hold it. */
+  booked: string | null;
+  /** True when the books agent may have it without having reported. */
+  handed: boolean;
+  /** Entries the books agent reports having made for it. */
+  posted: Array<{ entity: string; id: string }>;
+}
+
+export async function bankState(db: DbPool | DbPoolClient, bankPaymentId: string): Promise<BankState> {
+  const { rows } = await db.query<Copy & { noted: string | null }>(
+    `SELECT ${COPY}, b.booked_note AS noted FROM expense_bank_payments b JOIN books_batch_rows r
+       ON (r.batch_id = b.batch_id AND r.row_id = b.row_id)
+       OR (b.fitid IS NOT NULL AND r.data ->> 'account' = b.account AND r.data ->> 'fitid' = b.fitid
+           AND books_row_cents(r.data ->> 'amount') = -b.amount_cents)
+     WHERE b.id = $1`, [bankPaymentId]);
+  const state = stateOf(rows);
+  return {
+    booked: state.booked ?? rows[0]?.noted ?? null,
+    handed: state.handed,
+    posted: rows.filter(r => r.result_status === 'posted' && r.result_entity && r.result_id)
+      .map(r => ({ entity: r.result_entity!, id: r.result_id! })),
+  };
+}
 const dollars = (cents: number): string => `$${(cents / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function wholeCents(v: unknown): number {
@@ -140,7 +168,9 @@ export class PaymentStore {
       if (amount > remaining) throw new ExpenseError(`Only ${dollars(remaining)} of that bank payment is left`);
 
       const warnings: PaymentWarning[] = [];
-      if (state.booked) warnings.push({ kind: 'already_booked', message: `${state.booked}. It will not be sent to QuickBooks from here` });
+      if (state.booked) {
+        warnings.push({ kind: 'already_booked', message: `${state.booked}. Curia checks QuickBooks again before sending it there` });
+      }
       if (state.handed) warnings.push({ kind: 'offered_to_agent', message: HANDED });
       if (!bank) {
         const twin = await db.query(
@@ -188,10 +218,12 @@ export class PaymentStore {
     });
   }
 
-  /** Takes a payment off. A bank row with nothing left applied is no longer held. */
+  /** Takes a payment off, unless it is in QuickBooks. A bank row with nothing left applied is no longer held. */
   async remove(reportId: string, paymentId: string): Promise<void> {
     if (!isUuid(reportId) || !isUuid(paymentId)) throw new ExpenseError('No such payment', 'not_found');
     await locked(this.pool, async db => {
+      const sent = await db.query('SELECT 1 FROM expense_payments WHERE id = $1 AND report_id = $2 AND send_id IS NOT NULL', [paymentId, reportId]);
+      if (sent.rowCount) throw new ExpenseError('That payment is in QuickBooks: remove it there, then refresh from QuickBooks', 'conflict');
       const { rows } = await db.query<{ bank_payment_id: string | null }>(
         'DELETE FROM expense_payments WHERE id = $1 AND report_id = $2 RETURNING bank_payment_id', [paymentId, reportId]);
       if (!rows[0]) throw new ExpenseError('No such payment', 'not_found');
