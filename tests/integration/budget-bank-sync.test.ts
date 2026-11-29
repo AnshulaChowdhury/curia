@@ -5,6 +5,7 @@ import { BankSync } from '../../src/budget/bank-sync.js';
 import { BudgetStore } from '../../src/budget/budget-store.js';
 import { AccountStore } from '../../src/budget/accounts-store.js';
 import { LabelStore } from '../../src/budget/label-store.js';
+import { BankPhones } from '../../src/budget/bank-phones.js';
 import { PlaidError, type PlaidAccount, type PlaidClient, type SyncPage } from '../../src/budget/plaid-client.js';
 import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
@@ -27,6 +28,7 @@ describeIf('bank sync', () => {
     await pool.query(`DELETE FROM budget_bank_links WHERE institution LIKE 'T-%'`);
     await pool.query(`DELETE FROM budget_bank_account_history WHERE institution LIKE 'T-%'`);
     await pool.query(`DELETE FROM budget_labels WHERE name LIKE 'T-B%'`);
+    await pool.query(`DELETE FROM budget_bank_phones WHERE name LIKE 'T-B%'`);
     await pool.query(`DELETE FROM budget_accounts WHERE link_id IS NULL AND name LIKE 'T-B%'`);
     vault.clear();
   };
@@ -276,6 +278,64 @@ describeIf('bank sync', () => {
     expect(mine.map(l => [l.id, l.status])).toEqual([[link.id, 'active']]);
     expect(await stored()).toHaveLength(1);
     await expect(sync.reconnectToken('11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ code: 'NO_TOKEN' });
+  });
+
+  // -- saved phone numbers --------------------------------------------------------------------------------------
+
+  it('keeps a number in the vault only, shows its end, and replaces it under the same name', async () => {
+    const phones = new BankPhones(pool, secrets);
+    const saved = await phones.save(' T-B Sam ', '(416) 555-0123');
+    expect(saved).toMatchObject({ name: 'T-B Sam', lastFour: '0123' });
+    expect(vault.get(`plaid_phone_${saved.id}`)).toBe('+14165550123');
+    expect((await pool.query('SELECT * FROM budget_bank_phones WHERE id = $1', [saved.id])).rows.map(r => JSON.stringify(r)).join()).not.toContain('555');
+    const again = await phones.save('t-b sam', '+1 416 555 0199');
+    expect(again).toMatchObject({ id: saved.id, lastFour: '0199' });
+    expect((await phones.list()).filter(p => p.name.toLowerCase() === 't-b sam')).toEqual([{ id: saved.id, name: 't-b sam', lastFour: '0199' }]);
+    await expect(phones.save('T-B Other', '555-0123')).rejects.toThrow(/10-digit/);
+    await expect(phones.save('  ', '4165550123')).rejects.toThrow(/name/);
+    expect((await phones.list()).some(p => p.name === 'T-B Other')).toBe(false);
+    expect(await phones.remove(saved.id)).toBe(true);
+    expect(vault.has(`plaid_phone_${saved.id}`)).toBe(false);
+    expect(await phones.remove(saved.id)).toBe(false);
+  });
+
+  it('leaves no name behind when its number cannot be stored', async () => {
+    const phones = new BankPhones(pool, { ...secrets, set: async () => { throw new Error('vault down'); } });
+    await expect(phones.save('T-B Lost', '4165550123')).rejects.toThrow('vault down');
+    expect((await pool.query(`SELECT 1 FROM budget_bank_phones WHERE name = 'T-B Lost'`)).rows).toHaveLength(0);
+  });
+
+  it('connects and logs in again as the person chosen, and as no one in particular once the number is deleted', async () => {
+    const createLinkToken = vi.fn(async () => 'link-sandbox-x');
+    const sync = make({
+      createLinkToken,
+      exchangePublicToken: async () => ({ accessToken: 'phone-token', itemId: 'item-t-phone' }),
+      accounts: async () => [acct('ph-1', 'Chequing', '7777')],
+      sync: async () => page({ accounts: [acct('ph-1', 'Chequing', '7777')] }),
+    });
+    const phones = new BankPhones(pool, secrets);
+    const mine = await phones.save('T-B Mine', '4165550123');
+    const theirs = await phones.save('T-B Theirs', '4165550188');
+
+    await sync.linkToken(theirs.id);
+    expect(createLinkToken).toHaveBeenLastCalledWith(`budget-${theirs.id}`, undefined, '+14165550188');
+    await sync.linkToken(mine.id);
+    expect(createLinkToken).toHaveBeenLastCalledWith(`budget-${mine.id}`, undefined, '+14165550123');
+    await sync.linkToken();
+    expect(createLinkToken).toHaveBeenLastCalledWith('owner');
+
+    const { link } = await sync.connect('public-sandbox-abc', 'T-Phone', theirs.id);
+    expect(link.phoneId).toBe(theirs.id);
+    await sync.reconnectToken(link.id);
+    expect(createLinkToken).toHaveBeenLastCalledWith(`budget-${theirs.id}`, 'phone-token', '+14165550188');
+
+    await phones.remove(theirs.id);
+    expect((await sync.list()).find(l => l.id === link.id)!.phoneId).toBeNull();
+    await sync.reconnectToken(link.id);
+    expect(createLinkToken).toHaveBeenLastCalledWith('owner', 'phone-token');
+    await expect(sync.linkToken(theirs.id)).rejects.toMatchObject({ code: 'NO_PHONE', status: 404 });
+    // A number deleted while Plaid's window was open does not lose the connection.
+    expect((await sync.connect('public-sandbox-abc', 'T-Phone', theirs.id)).link.phoneId).toBeNull();
   });
 
   // -- labels on accounts ---------------------------------------------------------------------------------------

@@ -32,6 +32,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Bank connection numbers** — save each person's phone and choose it when connecting.
 - **Category search** — type to narrow the Categorize tab's category dropdown.
 - **Rules assistant** — budget agent proposes categorisation rules beside the Rules page.
 - **`budget-rules-read`, `budget-rules-propose`** — read rules and propose changes for approval.

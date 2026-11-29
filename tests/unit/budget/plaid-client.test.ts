@@ -24,6 +24,18 @@ describe('PlaidClient', () => {
     expect(body).not.toHaveProperty('products');
   });
 
+  it('sends a phone number to prefill only when given one, when connecting and when logging in again', async () => {
+    const f = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => ok({ link_token: 'link-sandbox-3' }));
+    const c = new PlaidClient({ credentials: async () => creds, fetchImpl: f as unknown as typeof fetch });
+    await c.createLinkToken('budget-x', undefined, '+14165550123');
+    await c.createLinkToken('budget-x', 'access-sandbox-1', '+14165550123');
+    await c.createLinkToken('owner');
+    const users = f.mock.calls.map(call => JSON.parse(String(call[1]!.body)).user);
+    expect(users).toEqual([
+      { client_user_id: 'budget-x', phone_number: '+14165550123' }, { client_user_id: 'budget-x', phone_number: '+14165550123' }, { client_user_id: 'owner' },
+    ]);
+  });
+
   it('uses the production host when told to', async () => {
     const f = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => ok({ added: [], modified: [], removed: [], next_cursor: 'c', has_more: false, accounts: [] }));
     await new PlaidClient({ credentials: async () => ({ ...creds, env: 'production' }), fetchImpl: f as unknown as typeof fetch }).sync('tok', null);

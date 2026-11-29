@@ -4273,6 +4273,19 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-chip-needs_login { color: var(--app-amber); }
 .bud-chip-error { color: var(--app-destructive); }
 
+/* Connect page: whose saved number Plaid is sent, and the form that saves one. */
+.bud-phones { border: 0; margin: 0; padding: 0; min-width: 0; font-size: 13px; color: var(--app-fg); }
+.bud-phones legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.bud-phones ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bud-phones li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.bud-phones li label { display: flex; flex: 1 1 200px; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.bud-phones li > span { display: flex; gap: 8px; }
+.bud-phones li > span, .bud-phones li > button { margin-left: auto; }
+.bud-phone-form { display: grid; gap: 8px; margin: 14px 0; padding-top: 14px; border-top: 1px solid var(--app-border); }
+.bud-phone-form .bud-row { align-items: flex-end; }
+.bud-phone-form label { display: grid; gap: 4px; flex: 1; min-width: 150px; font-size: 12px; color: var(--app-fg-muted); }
+.bud-phone-form .bud-input { background: var(--app-bg-sunken); }
+
 /* Net worth: assets beside liabilities. */
 .bud-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 @media (max-width: 900px) { .bud-pair { grid-template-columns: minmax(0, 1fr); } }

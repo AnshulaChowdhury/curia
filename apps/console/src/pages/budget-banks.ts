@@ -12,7 +12,11 @@ export interface BankLink {
   lastError: string | null;
   lastSyncedAt: string | null;
   accounts: Array<string | { name?: string; mask?: string }>;
+  /** The saved number it was connected with, if any. */
+  phoneId?: string | null;
 }
+/** A saved number: only its last four digits ever reach the browser again. */
+export interface BankPhone { id: string; name: string; lastFour: string }
 export interface BanksState { configured: boolean; links: BankLink[] }
 export interface ImportResult { format: string; added: number; duplicates: number; skipped: number }
 
@@ -64,11 +68,16 @@ export function createBankClient(f: Fetcher = apiFetch) {
       });
     },
     banks: () => json<BanksState>('/api/budget/banks'),
-    async linkToken(): Promise<string> { return (await post('/api/budget/banks/link-token'))['linkToken'] as string; },
+    async linkToken(phoneId: string | null = null): Promise<string> {
+      return (await post('/api/budget/banks/link-token', phoneId ? { phoneId } : undefined))['linkToken'] as string;
+    },
+    async phones(): Promise<BankPhone[]> { return (await json<{ phones: BankPhone[] }>('/api/budget/banks/phones')).phones; },
+    async savePhone(name: string, number: string): Promise<BankPhone> { return (await post('/api/budget/banks/phones', { name, number }))['phone'] as BankPhone; },
+    async removePhone(id: string): Promise<void> { await ensure(await f(`/api/budget/banks/phones/${encodeURIComponent(id)}`, { method: 'DELETE' })); },
     async reconnectToken(id: string): Promise<string> { return (await post(`/api/budget/banks/${encodeURIComponent(id)}/link-token`))['linkToken'] as string; },
     /** `notice` says which accounts were left out as already connected, when any were. */
-    async connect(publicToken: string, institution: string): Promise<{ notice: string | null }> {
-      const body = await post('/api/budget/banks', { publicToken, institution });
+    async connect(publicToken: string, institution: string, phoneId: string | null = null): Promise<{ notice: string | null }> {
+      const body = await post('/api/budget/banks', { publicToken, institution, ...(phoneId ? { phoneId } : {}) });
       return { notice: typeof body['notice'] === 'string' ? body['notice'] : null };
     },
     syncAll: () => post('/api/budget/banks/sync'),
@@ -119,9 +128,9 @@ async function openPlaidLink<T>(linkToken: Promise<string>, done: (publicToken: 
   });
 }
 
-/** Connects a bank. Resolves null when the person closed Plaid. */
-export function runPlaidLink(client = bankClient): Promise<{ notice: string | null } | null> {
-  return openPlaidLink(client.linkToken(), (publicToken, institution) => client.connect(publicToken, institution));
+/** Connects a bank, as the person whose saved number was chosen. Resolves null when the person closed Plaid. */
+export function runPlaidLink(client = bankClient, phoneId: string | null = null): Promise<{ notice: string | null } | null> {
+  return openPlaidLink(client.linkToken(phoneId), (publicToken, institution) => client.connect(publicToken, institution, phoneId));
 }
 
 /**

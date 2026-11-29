@@ -279,6 +279,7 @@ import { BudgetStore } from './budget/budget-store.js';
 import { AccountStore } from './budget/accounts-store.js';
 import { BooksRunner } from './books/books-runner.js';
 import { BankSync, BankSyncRunner } from './budget/bank-sync.js';
+import { BankPhones } from './budget/bank-phones.js';
 import { BudgetCategoriser } from './budget/categoriser.js';
 import { RuleProposalStore, type BudgetRuleAssistant } from './budget/rule-proposals.js';
 import { PlaidClient, plaidCredentialsFrom } from './budget/plaid-client.js';
@@ -3598,7 +3599,7 @@ async function main(): Promise<void> {
     phoneBrief,
     booksMonitor,
     booksRunner,
-    budgetBanks: { sync: bankSync, plaid: plaidClient },
+    budgetBanks: { sync: bankSync, plaid: plaidClient, phones: new BankPhones(pool, secretsService) },
     budgetCategoriser,
     secretCaptureService,
     setupRequiredAtBoot,
