@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import pg from 'pg';
 import { BudgetError, BudgetStore } from '../../src/budget/budget-store.js';
 import { LabelStore } from '../../src/budget/label-store.js';
+import { AccountStore } from '../../src/budget/accounts-store.js';
 import { ProposalStore } from '../../src/budget/proposal-store.js';
 import { BudgetCategoriser } from '../../src/budget/categoriser.js';
 import { RuleProposalStore } from '../../src/budget/rule-proposals.js';
@@ -551,6 +552,36 @@ describeIf('budget store', () => {
     expect((await store.getRules()).yaml).toBe('');
     await assistant().discard(third.id, 't-rulep-3');
     await expect(assistant().discard(third.id, 't-rulep-3')).rejects.toMatchObject({ kind: 'conflict' });
+  });
+
+  it('filters transactions by account or category label before the limit, and totals every match', async () => {
+    const labels = new LabelStore(pool);
+    const joint = await labels.create('T-S Joint');
+    const rent = await store.createCategory({ name: 'T-Rent' });
+    const loose = await store.createCategory({ name: 'T-Loose' });
+    await labels.setCategoryLabel(rent.id, joint.id);
+    await store.addTransactions([
+      ...Array.from({ length: 60 }, (_, i) => bought(`Zzlabel ${i}`, { account: 'T-S shared', description: `n${i}`, amountCents: -100 })),
+      bought('Zzlabel in', { account: 'T-S shared', amountCents: 700 }),
+      bought('Zzlabel own', { account: 'T-S own', amountCents: -5, categoryId: rent.id }),
+      bought('Zzlabel loose', { account: 'T-S own', amountCents: -3, categoryId: loose.id }),
+    ]);
+    await labels.setAccountLabel('T-S shared', joint.id);
+
+    const byAccount = { month: '2031-03', accountLabelIds: [joint.id] };
+    expect(await store.listTransactions({ ...byAccount, limit: 50 })).toHaveLength(50);
+    const totals = await store.totalTransactions({ ...byAccount, limit: 50 }, 'account');
+    expect(totals).toMatchObject({ count: 61, outCents: 6000, inCents: 700 });
+    expect(totals.unlabelled).toBeGreaterThanOrEqual(2);
+
+    const byCategory = { month: '2031-03', categoryLabelIds: [joint.id] };
+    expect((await store.listTransactions(byCategory)).map(t => t.payee)).toEqual(['Zzlabel own']);
+    expect((await store.totalTransactions(byCategory, 'category')).count).toBe(1);
+    expect((await store.listTransactions({ month: '2031-03', accountLabelIds: ['11111111-1111-4111-8111-111111111111'] }))).toEqual([]);
+    expect((await store.summary('2031-03')).categories.find(c => c.categoryId === rent.id)!.labelId).toBe(joint.id);
+
+    // Imported accounts have no balance row, so a labelled one is counted as such.
+    expect(await new AccountStore(pool).withoutBalance([joint.id])).toBe(1);
   });
 });
 

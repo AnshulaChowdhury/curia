@@ -6,7 +6,7 @@
 // growth and changes in property value are not estimated.
 
 import { monthsFrom, MAX_PLAN_MONTHS, type BudgetPlan, type BudgetStore, type CategoryKind } from './budget-store.js';
-import type { AccountStore, NetWorth } from './accounts-store.js';
+import { netWorth, type AccountStore, type NetWorth } from './accounts-store.js';
 import type { ProposedRow } from './proposal-store.js';
 import { monthOf } from './month.js';
 
@@ -49,10 +49,10 @@ function withProposed(plan: BudgetPlan, rows: ProposedRow[]): PlanMonth {
   return result;
 }
 
-export function project(netWorth: NetWorth, plan: BudgetPlan, rows: ProposedRow[] = []): Projection {
-  const { assetsCents, debtsCents, netCents, leftOut } = netWorth.totals;
+export function project(worth: NetWorth, plan: BudgetPlan, rows: ProposedRow[] = []): Projection {
+  const { assetsCents, debtsCents, netCents, leftOut } = worth.totals;
   // With nothing counted there is no starting point; zero would read as a real figure.
-  const today = netWorth.accounts.length > leftOut ? { netWorthCents: netCents, assetsCents, debtsCents } : null;
+  const today = worth.accounts.length > leftOut ? { netWorthCents: netCents, assetsCents, debtsCents } : null;
   const categories = [...withProposed(plan, rows).values()];
   let changeCents = 0;
   const months = plan.months.map((month, at) => {
@@ -69,10 +69,22 @@ export function project(netWorth: NetWorth, plan: BudgetPlan, rows: ProposedRow[
   return { today, leftOut, months };
 }
 
+/** A projection narrowed to some labels, and what the labels did not reach. */
+export interface LabelledProjection extends Projection {
+  leftOutByLabel: {
+    /** Balances on accounts with no label at all. */
+    unlabelledAccounts: number;
+    /** Categories with no label. */
+    unlabelledCategories: string[];
+    /** Accounts with the label that have no balance to count. */
+    labelledAccountsWithoutBalance: number;
+  };
+}
+
 export class NetWorthProjector {
   constructor(
     private readonly budget: Pick<BudgetStore, 'plan' | 'planRange'>,
-    private readonly accounts: Pick<AccountStore, 'summary'>,
+    private readonly accounts: Pick<AccountStore, 'summary' | 'withoutBalance'>,
     private readonly timezone: string,
     private readonly now: () => Date = () => new Date(),
   ) {}
@@ -92,6 +104,28 @@ export class NetWorthProjector {
   /** The budget as it stands, for the next `months` months. */
   current(months = 6): Promise<Projection> {
     return this.run(Number.isFinite(months) ? months : 6, []);
+  }
+
+  /**
+   * As `current`, for some labels: today counts the accounts that carry one, each month's income and expenses the
+   * categories that do. The two are labelled separately, so the caller must not present their sum as net worth.
+   */
+  async currentForLabels(months: number, labelIds: string[]): Promise<LabelledProjection> {
+    const count = Math.min(Math.max(1, Math.floor(Number.isFinite(months) ? months : 6)), MAX_PLAN_MONTHS);
+    const [plan, all, withoutBalance] = await Promise.all([
+      this.budget.plan(this.nextMonth(), count), this.accounts.summary(), this.accounts.withoutBalance(labelIds),
+    ]);
+    const wanted = new Set(labelIds);
+    const mine = netWorth(all.accounts.filter(a => a.labelId !== null && wanted.has(a.labelId)));
+    const categories = plan.categories.filter(c => c.labelId !== null && wanted.has(c.labelId));
+    return {
+      ...project(mine, { months: plan.months, categories }),
+      leftOutByLabel: {
+        unlabelledAccounts: all.accounts.filter(a => a.labelId === null).length,
+        unlabelledCategories: plan.categories.filter(c => c.labelId === null).map(c => c.name),
+        labelledAccountsWithoutBalance: withoutBalance,
+      },
+    };
   }
 
   /** The budget as it stands, from next month through `last`. No months when `last` is not ahead. */

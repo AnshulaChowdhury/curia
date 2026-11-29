@@ -20,8 +20,10 @@ function build() {
     }),
     listCategories: vi.fn().mockResolvedValue([CAT]),
     listTransactions: vi.fn().mockResolvedValue([TXN]),
+    totalTransactions: vi.fn().mockResolvedValue({ count: 120, outCents: 500000, inCents: 250, unlabelled: 7 }),
   };
-  return { reader: new BudgetReader(store), store };
+  const labels = vi.fn(async () => [{ id: 'j', name: 'Joint' }, { id: 'm', name: 'Mine' }]);
+  return { reader: new BudgetReader(store, undefined, labels), store, labels };
 }
 
 describe('BudgetReader', () => {
@@ -63,6 +65,79 @@ describe('BudgetReader', () => {
 
   it('refuses a malformed month', async () => {
     await expect(build().reader.summary('March')).rejects.toThrow(/YYYY-MM/);
+  });
+
+  describe('by label', () => {
+    const month = (labelled: ReturnType<typeof build>) => labelled.store.summary.mockResolvedValue({
+      month: '2031-03',
+      categories: [
+        { categoryId: 'a', name: 'Rent', labelId: 'j', budgetedCents: 200000, spentCents: 210000, remainingCents: -10000, state: 'over' },
+        { categoryId: 'b', name: 'Hobby', labelId: 'm', budgetedCents: 5000, spentCents: 1000, remainingCents: 4000, state: 'under' },
+        { categoryId: 'c', name: 'Misc', labelId: null, budgetedCents: 3000, spentCents: 250, remainingCents: 2750, state: 'under' },
+      ],
+      totals: { budgetedCents: 208000, spentCents: 211349, uncategorisedSpentCents: 99 },
+      needsYou: { uncategorised: 4, guesses: 1, overBudget: 1 },
+    });
+
+    it('refuses a label there is none of, or none at all, naming those there are, before reading the budget', async () => {
+      const { reader, store } = build();
+      for (const asked of [['Nobody'], [], ['Joint', 'Nobody']]) {
+        await expect(reader.summary('2031-03', asked)).rejects.toThrow(/The labels are: Joint, Mine\./);
+        await expect(reader.plan('2031-03', 2, asked)).rejects.toThrow(/Joint/);
+        await expect(reader.transactions({ month: '2031-03', labels: asked })).rejects.toThrow(/Joint/);
+        await expect(reader.needsReview(5, { labels: asked })).rejects.toThrow(/Joint/);
+      }
+      for (const read of [store.summary, store.plan, store.listTransactions, store.totalTransactions]) expect(read).not.toHaveBeenCalled();
+      await expect(new BudgetReader(store).summary('2031-03', ['Joint'])).rejects.toThrow('no labels yet');
+    });
+
+    it('sums the month for the categories carrying a label, and says what was left out', async () => {
+      const labelled = build();
+      month(labelled);
+      expect(await labelled.reader.summary('2031-03', [' joint '])).toEqual({
+        month: '2031-03', currency: 'CAD', labelFilter: { labels: ['Joint'], by: 'category' },
+        categories: [{ name: 'Rent', budgeted: 2000, spent: 2100, remaining: -100, state: 'over' }],
+        totals: { budgeted: 2000, spent: 2100 }, overBudget: 1,
+        leftOut: { unlabelledCategories: ['Misc'], budgetedOnUnlabelled: 30, spentOnUnlabelled: 2.5, spentOnUncategorised: 0.99 },
+      });
+      expect((await labelled.reader.summary('2031-03', ['Joint', 'MINE', 'joint'])).totals).toEqual({ budgeted: 2050, spent: 2110 });
+    });
+
+    it('lists the plan for the labelled categories only', async () => {
+      const { reader, store } = build();
+      store.plan.mockResolvedValue({ months: ['2031-03'], categories: [
+        { categoryId: 'a', name: 'Rent', kind: 'expense', labelId: 'j', amounts: [{ cents: 100, own: true }] },
+        { categoryId: 'c', name: 'Misc', kind: 'expense', labelId: null, amounts: [{ cents: 200, own: true }] },
+      ] });
+      expect(await reader.plan('2031-03', 1, ['Joint'])).toMatchObject({
+        labelFilter: { labels: ['Joint'], by: 'category' }, categories: [{ name: 'Rent' }], leftOut: { unlabelledCategories: ['Misc'] },
+      });
+    });
+
+    it('filters transactions by account unless the category is asked for, with totals for every match', async () => {
+      const { reader, store } = build();
+      const out = await reader.transactions({ month: '2031-03', labels: ['Joint'] });
+      expect(store.listTransactions).toHaveBeenLastCalledWith({ month: '2031-03', categoryId: undefined, limit: 25, accountLabelIds: ['j'] });
+      expect(store.totalTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ accountLabelIds: ['j'] }), 'account');
+      expect(out).toMatchObject({ labelFilter: { labels: ['Joint'], by: 'account' }, totals: { matching: 120, moneyOut: 5000, moneyIn: 2.5 }, leftOut: { unlabelled: 7 } });
+      await reader.needsReview(5, { labels: ['Mine'], labelBy: 'category' });
+      expect(store.listTransactions).toHaveBeenLastCalledWith({ needsReview: true, limit: 5, categoryLabelIds: ['m'] });
+      expect(store.totalTransactions).toHaveBeenLastCalledWith(expect.anything(), 'category');
+    });
+
+    it('gives net worth today for the labelled accounts and income less expenses ahead, never a projected net worth', async () => {
+      const currentForLabels = vi.fn(async () => ({
+        today: { netWorthCents: 100, assetsCents: 100, debtsCents: 0 }, leftOut: 0,
+        months: [{ month: '2031-04', incomeCents: 900, expenseCents: 400, changeCents: 500, netWorthCents: 600, empty: false }],
+        leftOutByLabel: { unlabelledAccounts: 1, unlabelledCategories: ['Misc'], labelledAccountsWithoutBalance: 2 },
+      }));
+      const reader = new BudgetReader(build().store, { current: vi.fn(), currentForLabels }, async () => [{ id: 'j', name: 'Joint' }]);
+      const out = await reader.netWorth(1, ['Joint']);
+      expect(currentForLabels).toHaveBeenCalledWith(1, ['j']);
+      expect(out.months).toEqual([{ month: '2031-04', income: 9, expenses: 4, incomeLessExpenses: 5 }]);
+      expect(JSON.stringify(out)).not.toMatch(/netWorthAtMonthEnd|changeFromToday/);
+      expect(out).toMatchObject({ today: { netWorth: 1 }, leftOut: { labelledAccountsWithoutBalance: 2 } });
+    });
   });
 
   it('has no method that changes anything', () => {

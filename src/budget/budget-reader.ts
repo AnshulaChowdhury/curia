@@ -5,10 +5,34 @@
 // the ADR. Amounts leave here in dollars (a model cannot convert cents reliably); payee and description are bank text and
 // are returned as data only.
 
-import type { BudgetStore, BudgetTransaction, CategoryKind } from './budget-store.js';
+import { BudgetError, type BudgetStore, type BudgetTransaction, type CategoryKind } from './budget-store.js';
 import type { NetWorthProjector, Projection } from './projection.js';
 
-type Store = Pick<BudgetStore, 'summary' | 'plan' | 'listTransactions' | 'listCategories'>;
+type Store = Pick<BudgetStore, 'summary' | 'plan' | 'listTransactions' | 'totalTransactions' | 'listCategories'>;
+/** The owner's labels, to turn the names asked for into ids. */
+export type LabelList = () => Promise<Array<{ id: string; name: string }>>;
+
+/** What a label picks out: the account a transaction is on, or the category it is in. */
+export type LabelBy = 'account' | 'category';
+export interface LabelFilter { labels?: string[]; labelBy?: LabelBy }
+
+interface Chosen { ids: string[]; names: string[] }
+
+/**
+ * The labels named, matched ignoring case. Anything else is refused with the names that exist: answering as if no label
+ * had been asked for would give the whole budget as though it were one person's.
+ */
+async function chooseLabels(list: LabelList | undefined, asked: string[]): Promise<Chosen> {
+  const all = list ? await list() : [];
+  const known = all.length ? `The labels are: ${all.map(l => l.name).join(', ')}.` : 'The owner has made no labels yet.';
+  if (asked.length === 0) throw new BudgetError(`Name at least one label, or leave labels out. ${known}`);
+  const picked = asked.map(name => {
+    const found = all.find(l => l.name.toLowerCase() === name.trim().toLowerCase());
+    if (!found) throw new BudgetError(`There is no label called "${name.slice(0, 40)}". ${known}`, 'not_found');
+    return found;
+  });
+  return { ids: [...new Set(picked.map(l => l.id))], names: [...new Set(picked.map(l => l.name))] };
+}
 
 const dollars = (cents: number): number => Math.round(cents) / 100;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -21,11 +45,26 @@ export interface BudgetSummaryForAgent {
   needsYou: { uncategorised: number; guesses: number; overBudget: number };
 }
 
+/** A month narrowed to the categories carrying some labels. */
+export interface LabelledSummaryForAgent {
+  month: string;
+  currency: 'CAD';
+  labelFilter: { labels: string[]; by: 'category' };
+  categories: BudgetSummaryForAgent['categories'];
+  totals: { budgeted: number; spent: number };
+  overBudget: number;
+  /** Not in the figures above. */
+  leftOut: { unlabelledCategories: string[]; budgetedOnUnlabelled: number; spentOnUnlabelled: number; spentOnUncategorised: number };
+}
+
 export interface BudgetPlanForAgent {
   currency: 'CAD';
   months: string[];
   /** Every open category, with its budget in dollars for each month (null: none set). */
   categories: Array<{ name: string; type: CategoryKind; amounts: Record<string, number | null> }>;
+  /** Given when labels were asked for. */
+  labelFilter?: { labels: string[]; by: 'category' };
+  leftOut?: { unlabelledCategories: string[] };
 }
 
 export interface BudgetTransactionForAgent {
@@ -37,6 +76,29 @@ export interface BudgetTransactionForAgent {
   amount: number;
   category: string | null;
   categorisedBy: 'rule' | 'agent_guess' | 'you' | null;
+}
+
+/** Net worth today for some account labels, and income less expenses for the same category labels. */
+export interface LabelledNetWorthForAgent {
+  currency: 'CAD';
+  labelFilter: { labels: string[]; today: 'account'; months: 'category' };
+  /** The labelled accounts' balances; null when none of them has a balance. */
+  today: ProjectionForAgent['today'];
+  accountsLeftOut: number;
+  months: Array<{ month: string; income: number; expenses: number; incomeLessExpenses: number; nothingBudgeted?: true }>;
+  leftOut: { unlabelledAccounts: number; unlabelledCategories: string[]; labelledAccountsWithoutBalance: number };
+  assumptions: string;
+}
+
+export const LABELLED_ASSUMPTIONS =
+  'Today counts only the accounts with these labels. Each month counts only the categories with these labels, from next month. Accounts and categories are labelled separately, so no projected net worth is given for a label.';
+
+export interface TransactionsForAgent {
+  transactions: BudgetTransactionForAgent[];
+  /** Given when labels were asked for. The totals cover every match, not only those listed. */
+  labelFilter?: { labels: string[]; by: LabelBy };
+  totals?: { matching: number; moneyOut: number; moneyIn: number };
+  leftOut?: { unlabelled: number };
 }
 
 export interface ProjectionForAgent {
@@ -65,54 +127,92 @@ export function projectionForAgent(p: Projection): ProjectionForAgent {
 }
 
 export class BudgetReader {
-  constructor(private readonly store: Store, private readonly projector?: Pick<NetWorthProjector, 'current'>) {}
+  constructor(private readonly store: Store, private readonly projector?: Pick<NetWorthProjector, 'current' | 'currentForLabels'>,
+    private readonly labelList?: LabelList) {}
 
   /** Net worth today and where the budget as it stands takes it. Totals only: no account is named. */
-  async netWorth(months = 6): Promise<ProjectionForAgent> {
+  netWorth(months?: number): Promise<ProjectionForAgent>;
+  netWorth(months: number | undefined, labels: string[]): Promise<LabelledNetWorthForAgent>;
+  async netWorth(months = 6, labels?: string[]): Promise<ProjectionForAgent | LabelledNetWorthForAgent> {
     if (!this.projector) throw new Error('Net worth is not available');
-    return projectionForAgent(await this.projector.current(months));
+    if (!labels) return projectionForAgent(await this.projector.current(months));
+    const chosen = await chooseLabels(this.labelList, labels);
+    const p = await this.projector.currentForLabels(months, chosen.ids);
+    const shaped = projectionForAgent(p);
+    return {
+      currency: 'CAD', labelFilter: { labels: chosen.names, today: 'account', months: 'category' },
+      today: shaped.today, accountsLeftOut: p.leftOut,
+      months: p.months.map(m => ({
+        month: m.month, income: dollars(m.incomeCents), expenses: dollars(m.expenseCents), incomeLessExpenses: dollars(m.incomeCents - m.expenseCents),
+        ...(m.empty ? { nothingBudgeted: true as const } : {}),
+      })),
+      leftOut: p.leftOutByLabel, assumptions: LABELLED_ASSUMPTIONS,
+    };
   }
 
-  async summary(month: string): Promise<BudgetSummaryForAgent> {
+  summary(month: string): Promise<BudgetSummaryForAgent>;
+  summary(month: string, labels: string[]): Promise<LabelledSummaryForAgent>;
+  async summary(month: string, labels?: string[]): Promise<BudgetSummaryForAgent | LabelledSummaryForAgent> {
     if (!MONTH.test(month)) throw new Error('month must be YYYY-MM');
+    const chosen = labels ? await chooseLabels(this.labelList, labels) : null;
     const s = await this.store.summary(month);
+    const wanted = new Set(chosen?.ids);
+    const listed = chosen ? s.categories.filter(c => c.labelId !== null && wanted.has(c.labelId)) : s.categories;
+    const categories = listed.map(c => ({
+      name: c.name,
+      ...(c.archived ? { archived: true as const } : {}),
+      budgeted: c.budgetedCents === null ? null : dollars(c.budgetedCents),
+      spent: dollars(c.spentCents),
+      remaining: c.remainingCents === null ? null : dollars(c.remainingCents),
+      state: c.state,
+    }));
+    if (!chosen) {
+      return {
+        month: s.month, currency: 'CAD', categories,
+        totals: { budgeted: dollars(s.totals.budgetedCents), spent: dollars(s.totals.spentCents), spentOnUncategorised: dollars(s.totals.uncategorisedSpentCents) },
+        needsYou: s.needsYou,
+      };
+    }
+    const sum = (rows: typeof s.categories, key: 'budgetedCents' | 'spentCents') => dollars(rows.reduce((n, c) => n + (c[key] ?? 0), 0));
+    const unlabelled = s.categories.filter(c => c.labelId === null);
     return {
-      month: s.month,
-      currency: 'CAD',
-      categories: s.categories.map(c => ({
-        name: c.name,
-        ...(c.archived ? { archived: true as const } : {}),
-        budgeted: c.budgetedCents === null ? null : dollars(c.budgetedCents),
-        spent: dollars(c.spentCents),
-        remaining: c.remainingCents === null ? null : dollars(c.remainingCents),
-        state: c.state,
-      })),
-      totals: { budgeted: dollars(s.totals.budgetedCents), spent: dollars(s.totals.spentCents), spentOnUncategorised: dollars(s.totals.uncategorisedSpentCents) },
-      needsYou: s.needsYou,
+      month: s.month, currency: 'CAD', labelFilter: { labels: chosen.names, by: 'category' }, categories,
+      totals: { budgeted: sum(listed, 'budgetedCents'), spent: sum(listed, 'spentCents') },
+      overBudget: listed.filter(c => c.state === 'over' && !c.archived).length,
+      leftOut: {
+        unlabelledCategories: unlabelled.map(c => c.name), budgetedOnUnlabelled: sum(unlabelled, 'budgetedCents'),
+        spentOnUnlabelled: sum(unlabelled, 'spentCents'), spentOnUncategorised: dollars(s.totals.uncategorisedSpentCents),
+      },
     };
   }
 
   /** What is budgeted month by month, income and savings as well as spending. */
-  async plan(from: string, months = 6): Promise<BudgetPlanForAgent> {
+  async plan(from: string, months = 6, labels?: string[]): Promise<BudgetPlanForAgent> {
     if (!MONTH.test(from)) throw new Error('month must be YYYY-MM');
+    const chosen = labels ? await chooseLabels(this.labelList, labels) : null;
     const p = await this.store.plan(from, Number.isFinite(months) ? Math.min(Math.max(1, Math.floor(months)), 24) : 6);
+    const wanted = new Set(chosen?.ids);
     return {
       currency: 'CAD',
       months: p.months,
-      categories: p.categories.map(c => ({
+      categories: p.categories.filter(c => !chosen || (c.labelId !== null && wanted.has(c.labelId))).map(c => ({
         name: c.name,
         type: c.kind,
         amounts: Object.fromEntries(p.months.map((m, i) => { const cents = c.amounts[i]?.cents ?? null; return [m, cents === null ? null : dollars(cents)]; })),
       })),
+      ...(chosen ? {
+        labelFilter: { labels: chosen.names, by: 'category' as const },
+        leftOut: { unlabelledCategories: p.categories.filter(c => c.labelId === null).map(c => c.name) },
+      } : {}),
     };
   }
 
   /** Transactions the owner has not settled: uncategorised, or categorised only by a guess. */
-  async needsReview(limit = 20): Promise<{ transactions: BudgetTransactionForAgent[] }> {
-    return { transactions: await this.shape({ needsReview: true, limit: this.clamp(limit, 20) }) };
+  async needsReview(limit = 20, filter: LabelFilter = {}): Promise<TransactionsForAgent> {
+    return this.shape({ needsReview: true, limit: this.clamp(limit, 20) }, filter);
   }
 
-  async transactions(filter: { month: string; category?: string; limit?: number }): Promise<{ transactions: BudgetTransactionForAgent[] }> {
+  async transactions(filter: { month: string; category?: string; limit?: number } & LabelFilter): Promise<TransactionsForAgent> {
     if (!MONTH.test(filter.month)) throw new Error('month must be YYYY-MM');
     let categoryId: string | undefined;
     if (filter.category) {
@@ -121,19 +221,32 @@ export class BudgetReader {
       categoryId = (await this.store.listCategories({ includeArchived: true })).find(c => c.name.toLowerCase() === wanted)?.id;
       if (!categoryId) return { transactions: [] };
     }
-    return { transactions: await this.shape({ month: filter.month, categoryId, limit: this.clamp(filter.limit, 25) }) };
+    return this.shape({ month: filter.month, categoryId, limit: this.clamp(filter.limit, 25) }, filter);
   }
 
   private clamp(n: number | undefined, fallback: number): number {
     return Number.isFinite(n) ? Math.min(Math.max(1, Math.floor(n as number)), 50) : fallback;
   }
 
-  private async shape(filter: Parameters<Store['listTransactions']>[0]): Promise<BudgetTransactionForAgent[]> {
-    const [rows, categories] = await Promise.all([this.store.listTransactions(filter), this.store.listCategories({ includeArchived: true })]);
+  private async shape(query: Parameters<Store['listTransactions']>[0] & object, filter: LabelFilter): Promise<TransactionsForAgent> {
+    const by: LabelBy = filter.labelBy ?? 'account';
+    const chosen = filter.labels ? await chooseLabels(this.labelList, filter.labels) : null;
+    const narrowed = chosen ? { ...query, ...(by === 'account' ? { accountLabelIds: chosen.ids } : { categoryLabelIds: chosen.ids }) } : query;
+    const [rows, categories, totals] = await Promise.all([
+      this.store.listTransactions(narrowed), this.store.listCategories({ includeArchived: true }),
+      chosen ? this.store.totalTransactions(narrowed, by) : null,
+    ]);
     const names = new Map(categories.map(c => [c.id, c.archived ? `${c.name} (archived)` : c.name]));
-    return rows.map((t: BudgetTransaction) => ({
-      date: t.date, account: t.account, payee: t.payee, description: t.description, amount: dollars(t.amountCents),
-      category: t.categoryId ? (names.get(t.categoryId) ?? null) : null, categorisedBy: t.source,
-    }));
+    return {
+      transactions: rows.map((t: BudgetTransaction) => ({
+        date: t.date, account: t.account, payee: t.payee, description: t.description, amount: dollars(t.amountCents),
+        category: t.categoryId ? (names.get(t.categoryId) ?? null) : null, categorisedBy: t.source,
+      })),
+      ...(chosen && totals ? {
+        labelFilter: { labels: chosen.names, by },
+        totals: { matching: totals.count, moneyOut: dollars(totals.outCents), moneyIn: dollars(totals.inCents) },
+        leftOut: { unlabelled: totals.unlabelled },
+      } : {}),
+    };
   }
 }
