@@ -32,6 +32,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Company expense reports** — report personally paid expenses by period and track repayment. (ADR-076)
 - **Bank connection numbers** — save each person's phone and choose it when connecting.
 - **Category search** — type to narrow the Categorize tab's category dropdown.
 - **Rules assistant** — budget agent proposes categorisation rules beside the Rules page.

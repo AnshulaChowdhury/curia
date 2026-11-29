@@ -110,6 +110,10 @@ import { MonitorStore } from '../../books/monitor-store.js';
 import { BooksNotifier } from '../../books/notifier.js';
 import { booksInboxRoutes } from './routes/books-inbox.js';
 import { booksBatchRoutes } from './routes/books-batches.js';
+import { expenseReportRoutes } from './routes/expense-reports.js';
+import { ExpenseStore } from '../../expenses/expense-store.js';
+import { PaymentStore } from '../../expenses/payment-store.js';
+import { ExpenseQboLists } from '../../expenses/qbo-lists.js';
 import { booksRunRoutes } from './routes/books-run.js';
 import { budgetRoutes } from './routes/budget.js';
 import { budgetBanksRoutes } from './routes/budget-banks.js';
@@ -840,9 +844,11 @@ export class HttpAdapter implements Channel {
     // Books (MowMow bookkeeping) — QuickBooks connection and the narrow API the Mac mini uses. Curia holds the
     // QuickBooks tokens in the vault; the books token (BOOKS_API_TOKEN) reaches these routes only.
     if (this.config.secretsService) {
+      // One connection for everything here: QuickBooks rotates the refresh token on every refresh.
+      const qbo = this.config.qboConnection ?? new QboConnection(qboSettingsFromEnv(), this.config.secretsService, logger);
       await this.app.register(quickbooksRoutes, {
         logger,
-        connection: this.config.qboConnection ?? new QboConnection(qboSettingsFromEnv(), this.config.secretsService, logger),
+        connection: qbo,
         booksToken: new BooksToken(this.config.secretsService),
         webAppBootstrapSecret,
         sessions,
@@ -886,6 +892,14 @@ export class HttpAdapter implements Channel {
         logger,
         batchStore: new BatchStore(pool),
         booksToken: new BooksToken(this.config.secretsService),
+        webAppBootstrapSecret,
+        sessions,
+      });
+      await this.app.register(expenseReportRoutes, {
+        logger,
+        expenses: new ExpenseStore(pool, this.config.timezone ?? 'UTC'),
+        payments: new PaymentStore(pool),
+        lists: new ExpenseQboLists(qbo, logger),
         webAppBootstrapSecret,
         sessions,
       });

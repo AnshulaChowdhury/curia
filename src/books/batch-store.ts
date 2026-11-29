@@ -4,8 +4,13 @@
 // Rows come from bank files and are untrusted JSON: they are stored as-is, returned as JSON, and only ever rendered
 // as text. A person's edits are kept apart from the pushed data and merged on read, so pushing the same batch again
 // can never overwrite an edit, a decision or a result.
+//
+// A row applied to a company expense report is held (books_row_held, ADR-076): it cannot be approved, is never handed
+// to the agent, is not refreshed by a push, and no longer counts as waiting for review. Every change that could race
+// with applying a payment takes the same lock.
 
 import type { DbPool } from '../db/connection.js';
+import { locked } from '../expenses/common.js';
 
 export const EDITABLE_FIELDS = ['category', 'tax_code', 'location', 'class', 'payee'] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
@@ -35,6 +40,8 @@ export interface BatchRow {
   edits: Partial<Record<EditableField, string>>;
   decision: Decision;
   result: RowResult | null;
+  /** The expense reports this row repays. While there are any, the row is held back from the books agent. */
+  expenseReports?: Array<{ id: string; number: number; appliedCents: number }>;
 }
 
 /** Latest bank files: how many transactions, and how many are matched to an entry already in QuickBooks. */
@@ -72,6 +79,8 @@ export interface BatchSummary {
   posted: number;
   failed: number;
   manual: number;
+  /** Rows applied to expense reports, which wait for nothing. */
+  held: number;
   report: Record<string, unknown>;
 }
 
@@ -167,8 +176,9 @@ const toBatchRow = (r: RowRecord): BatchRow => ({
 
 const isPosted = (r: { result: RowResult | null }): boolean => r.result?.status === 'posted';
 
-const REVIEW_WHERE_COUNT = `SELECT count(*) AS n FROM books_batch_rows r
-  WHERE r.decision = 'pending' AND (r.result IS NULL OR r.result->>'status' IN ('failed', 'manual'))`;
+const NOT_HELD = 'NOT books_row_held(r.batch_id, r.row_id, r.data)';
+const REVIEW_WHERE = `r.decision = 'pending' AND (r.result IS NULL OR r.result->>'status' IN ('failed', 'manual')) AND ${NOT_HELD}`;
+const REVIEW_WHERE_COUNT = `SELECT count(*) AS n FROM books_batch_rows r WHERE ${REVIEW_WHERE}`;
 
 const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : null);
 
@@ -214,33 +224,37 @@ export class BatchStore {
    * pushed data only while that row is still pending and not posted; edits, decisions and results are never touched.
    */
   async upsertBatch(batchId: string, report: Record<string, unknown>, rows: PushedRow[]): Promise<number> {
-    await this.pool.query(
-      `INSERT INTO books_batches (batch_id, report) VALUES ($1, $2::jsonb)
-       ON CONFLICT (batch_id) DO UPDATE SET report = EXCLUDED.report`,
-      [batchId, JSON.stringify(report)],
-    );
-    if (rows.length > 0) {
-      await this.pool.query(
-        `INSERT INTO books_batch_rows (batch_id, row_id, data)
-         SELECT $1::text, r->>'id', r FROM jsonb_array_elements($2::jsonb) AS r
-         ON CONFLICT (batch_id, row_id) DO UPDATE SET data = EXCLUDED.data
-           WHERE books_batch_rows.decision = 'pending'
-             AND COALESCE(books_batch_rows.result->>'status', '') <> 'posted'
-             AND books_batch_rows.data IS DISTINCT FROM EXCLUDED.data`,
-        [batchId, JSON.stringify(rows)],
+    await locked(this.pool, async db => {
+      await db.query(
+        `INSERT INTO books_batches (batch_id, report) VALUES ($1, $2::jsonb)
+         ON CONFLICT (batch_id) DO UPDATE SET report = EXCLUDED.report`,
+        [batchId, JSON.stringify(report)],
       );
-    }
+      if (rows.length > 0) {
+        await db.query(
+          `INSERT INTO books_batch_rows (batch_id, row_id, data)
+           SELECT $1::text, r->>'id', r FROM jsonb_array_elements($2::jsonb) AS r
+           ON CONFLICT (batch_id, row_id) DO UPDATE SET data = EXCLUDED.data
+             WHERE books_batch_rows.decision = 'pending'
+               AND COALESCE(books_batch_rows.result->>'status', '') <> 'posted'
+               AND books_batch_rows.data IS DISTINCT FROM EXCLUDED.data
+               AND NOT books_row_held(books_batch_rows.batch_id, books_batch_rows.row_id, books_batch_rows.data)`,
+          [batchId, JSON.stringify(rows)],
+        );
+      }
+    });
     return rows.length;
   }
 
   async listBatches(): Promise<BatchSummary[]> {
     const { rows } = await this.pool.query<{
       batch_id: string; created_at: Date; status: string; report: Record<string, unknown>;
-      total: string; pending: string; approved: string; skipped: string; posted: string; failed: string; manual: string;
+      total: string; pending: string; approved: string; skipped: string; posted: string; failed: string; manual: string; held: string;
     }>(
       `SELECT b.batch_id, b.created_at, b.status, b.report,
               count(r.row_id) AS total,
-              count(*) FILTER (WHERE r.decision = 'pending') AS pending,
+              count(*) FILTER (WHERE r.decision = 'pending' AND ${NOT_HELD}) AS pending,
+              count(*) FILTER (WHERE r.row_id IS NOT NULL AND NOT (${NOT_HELD})) AS held,
               count(*) FILTER (WHERE r.decision = 'approved') AS approved,
               count(*) FILTER (WHERE r.decision = 'skipped') AS skipped,
               count(*) FILTER (WHERE r.result->>'status' = 'posted') AS posted,
@@ -252,7 +266,7 @@ export class BatchStore {
     return rows.map(r => ({
       batch_id: r.batch_id, created_at: r.created_at.toISOString(), status: r.status, report: r.report,
       rows: Number(r.total), pending: Number(r.pending), approved: Number(r.approved), skipped: Number(r.skipped),
-      posted: Number(r.posted), failed: Number(r.failed), manual: Number(r.manual),
+      posted: Number(r.posted), failed: Number(r.failed), manual: Number(r.manual), held: Number(r.held),
     }));
   }
 
@@ -281,7 +295,7 @@ export class BatchStore {
     const { rows } = await this.pool.query<{ batch_id: string; row_id: string; data: Record<string, unknown>; edits: Record<string, string>; result: RowResult | null }>(
       `SELECT r.batch_id, r.row_id, r.data, r.edits, r.result
          FROM books_batch_rows r
-        WHERE r.decision = 'pending' AND (r.result IS NULL OR r.result->>'status' IN ('failed', 'manual'))
+        WHERE ${REVIEW_WHERE}
         ORDER BY r.data->>'date' DESC, r.row_id LIMIT $1`,
       [Math.max(1, Math.min(limit, 200))],
     );
@@ -300,7 +314,24 @@ export class BatchStore {
         WHERE batch_id = $1 ORDER BY data->>'date', data->>'account', row_id`,
       [batchId],
     );
-    return { batch_id: batch.batch_id, created_at: batch.created_at.toISOString(), status: batch.status, report: batch.report, rows: r.rows.map(toBatchRow) };
+    const repaid = await this.pool.query<{ row_id: string; id: string; number: number; applied: string }>(
+      `SELECT r.row_id, e.id, e.number, p.amount_cents::text AS applied
+         FROM books_batch_rows r
+         JOIN expense_bank_payments b ON (b.batch_id = r.batch_id AND b.row_id = r.row_id)
+           OR (b.fitid IS NOT NULL AND b.account = r.data->>'account' AND b.fitid = r.data->>'fitid'
+               AND b.amount_cents = -books_row_cents(r.data->>'amount'))
+         JOIN expense_payments p ON p.bank_payment_id = b.id
+         JOIN expense_reports e ON e.id = p.report_id
+        WHERE r.batch_id = $1 ORDER BY e.number`,
+      [batchId],
+    );
+    const rowsOut = r.rows.map(record => {
+      const row = toBatchRow(record);
+      const expenseReports = repaid.rows.filter(x => x.row_id === row.id)
+        .map(x => ({ id: x.id, number: x.number, appliedCents: Number(x.applied) }));
+      return expenseReports.length > 0 ? { ...row, expenseReports } : row;
+    });
+    return { batch_id: batch.batch_id, created_at: batch.created_at.toISOString(), status: batch.status, report: batch.report, rows: rowsOut };
   }
 
   private async loadRow(batchId: string, rowId: string): Promise<RowRecord> {
@@ -337,36 +368,46 @@ export class BatchStore {
   async decide(batchId: string, rowIds: string[], decision: Decision): Promise<number> {
     if (!['approved', 'skipped', 'pending'].includes(decision)) throw new BatchError('decision must be approved, skipped or pending');
     if (rowIds.length === 0 || rowIds.length > MAX_ROWS) throw new BatchError('Choose at least one row');
-    const { rows } = await this.pool.query<RowRecord>(
-      'SELECT row_id, data, edits, decision, result FROM books_batch_rows WHERE batch_id = $1 AND row_id = ANY($2::text[])',
-      [batchId, rowIds],
-    );
-    if (rows.length !== new Set(rowIds).size) throw new BatchError('One of those rows is not in this batch', 'not_found');
-    for (const r of rows) {
-      if (isPosted(r)) throw new BatchError(`Row ${r.row_id} is already posted to QuickBooks`, 'locked');
-      if (decision === 'approved') {
-        const blocker = approvalBlocker({ ...r.data, ...r.edits, id: r.row_id });
-        if (blocker) throw new BatchError(blocker);
+    return locked(this.pool, async db => {
+      const { rows } = await db.query<RowRecord & { held: boolean }>(
+        `SELECT r.row_id, r.data, r.edits, r.decision, r.result, NOT (${NOT_HELD}) AS held
+           FROM books_batch_rows r WHERE r.batch_id = $1 AND r.row_id = ANY($2::text[])`,
+        [batchId, rowIds],
+      );
+      if (rows.length !== new Set(rowIds).size) throw new BatchError('One of those rows is not in this batch', 'not_found');
+      for (const r of rows) {
+        if (isPosted(r)) throw new BatchError(`Row ${r.row_id} is already posted to QuickBooks`, 'locked');
+        if (decision === 'approved') {
+          if (r.held) throw new BatchError(`Row ${r.row_id} repays an expense report: remove that payment before approving it`, 'locked');
+          const blocker = approvalBlocker({ ...r.data, ...r.edits, id: r.row_id });
+          if (blocker) throw new BatchError(blocker);
+        }
       }
-    }
-    // Approving again clears an earlier failed or manual result, so the agent picks the row up afresh.
-    const upd = await this.pool.query(
-      `UPDATE books_batch_rows
-          SET decision = $3::text, decided_at = CASE WHEN $3::text = 'pending' THEN NULL ELSE now() END,
-              result = CASE WHEN $3::text = 'approved' THEN NULL ELSE result END
-        WHERE batch_id = $1 AND row_id = ANY($2::text[]) AND COALESCE(result->>'status', '') <> 'posted'`,
-      [batchId, rowIds, decision],
-    );
-    return upd.rowCount ?? 0;
+      // Approving again clears an earlier failed or manual result, so the agent picks the row up afresh.
+      const upd = await db.query(
+        `UPDATE books_batch_rows
+            SET decision = $3::text, decided_at = CASE WHEN $3::text = 'pending' THEN NULL ELSE now() END,
+                result = CASE WHEN $3::text = 'approved' THEN NULL ELSE result END
+          WHERE batch_id = $1 AND row_id = ANY($2::text[]) AND COALESCE(result->>'status', '') <> 'posted'`,
+        [batchId, rowIds, decision],
+      );
+      return upd.rowCount ?? 0;
+    });
   }
 
-  /** Approved rows the agent has not yet reported on, grouped by batch, each with the person's edits merged in. */
+  /**
+   * Approved rows the agent has not yet reported on, grouped by batch, each with the person's edits merged in. Handing a
+   * row over is recorded, so that applying it to an expense report later can warn that the agent may have it.
+   */
   async approvedForPosting(): Promise<Array<{ batch_id: string; rows: Array<Record<string, unknown>> }>> {
-    const { rows } = await this.pool.query<RowRecord & { batch_id: string }>(
-      `SELECT batch_id, row_id, data, edits, decision, result FROM books_batch_rows
-        WHERE decision = 'approved' AND result IS NULL
-        ORDER BY batch_id, data->>'date', data->>'account', row_id`,
-    );
+    const { rows } = await locked(this.pool, db => db.query<RowRecord & { batch_id: string }>(
+      `WITH offered AS (
+         UPDATE books_batch_rows r SET offered_at = now()
+          WHERE r.decision = 'approved' AND r.result IS NULL AND ${NOT_HELD}
+          RETURNING r.batch_id, r.row_id, r.data, r.edits, r.decision, r.result
+       )
+       SELECT * FROM offered ORDER BY batch_id, data->>'date', data->>'account', row_id`,
+    ));
     const byBatch = new Map<string, Array<Record<string, unknown>>>();
     for (const r of rows) {
       const list = byBatch.get(r.batch_id) ?? [];

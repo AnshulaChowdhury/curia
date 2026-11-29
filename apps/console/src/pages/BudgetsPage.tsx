@@ -3,6 +3,7 @@ import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { PlanGrid } from './PlanGrid.js';
 import { BudgetsAssistant } from './chat/BudgetChat.js';
 import { LabelSelect } from './LabelSelect.js';
+import { CompanyRow, CompanyTick, useCompanyExpenses } from './CompanyExpenseSettings.js';
 import { budgetClient, type BudgetLoad, type BudgetsData } from './budget-data.js';
 import {
   currentMonth, formatCents, centsToDollarInput, shiftMonth, validateDraft, KIND_LABEL,
@@ -128,6 +129,8 @@ export default function BudgetsPage() {
     });
   }
 
+  const company = useCompanyExpenses(save);
+
   return (
     <BudgetShell active="/budget/budgets" wide>
       <BudgetGate load={load} />
@@ -198,17 +201,24 @@ export default function BudgetsPage() {
 
           <section className="dash-card" aria-labelledby="bud-list-h">
             <h2 id="bud-list-h" className="dash-card-title">Categories</h2>
+            <p className="bud-hint">
+              Tick Company Expense for spending you paid personally and the company repays. It goes onto reports under{' '}
+              <a href="/books/expenses">Company Books</a>.
+            </p>
+            {company.error && <p className="bud-error" role="alert">{company.error}</p>}
             {categories.length === 0 ? (
               <p className="bud-hint">No budgets yet. Add your first one above.</p>
             ) : (
               <div className="bud-table-wrap"><table className="bud-table">
                 <thead>
-                  <tr><th scope="col">Category</th><th scope="col">Type</th><th scope="col" className="bud-right">Usual per month</th><th scope="col">Rollover</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
+                  <tr><th scope="col">Category</th><th scope="col">Company Expense</th><th scope="col">Type</th><th scope="col" className="bud-right">Usual per month</th><th scope="col">Rollover</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {categories.map(c => (
-                    <tr key={c.id}>
+                    <CompanyRow key={c.id} company={company} categoryId={c.id} name={c.name} columns={6}>
+                    <tr>
                       <td className="bud-name">{c.name}</td>
+                      <td><CompanyTick company={company} categoryId={c.id} name={c.name} /></td>
                       <td>{KIND_LABEL[c.kind]}</td>
                       <td className="bud-right">{c.monthlyCents === null ? 'Set by month' : formatCents(c.monthlyCents)}</td>
                       <td>{c.rollover ? 'Yes' : 'No'}</td>
@@ -216,6 +226,7 @@ export default function BudgetsPage() {
                         onAsk={() => setConfirmId(c.id)} onKeep={() => setConfirmId(null)} onConfirm={() => void retire(c)}
                         onEdit={() => startEdit(c)} /></td>
                     </tr>
+                    </CompanyRow>
                   ))}
                 </tbody>
               </table></div>
@@ -228,12 +239,14 @@ export default function BudgetsPage() {
               <p className="bud-hint">Their transactions keep them and past months still show them. Nothing new can be added.</p>
               <div className="bud-table-wrap"><table className="bud-table">
                 <thead>
-                  <tr><th scope="col">Category</th>{data.labels.length > 0 && <th scope="col">Label</th>}<th scope="col" className="bud-right">Transactions</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
+                  <tr><th scope="col">Category</th><th scope="col">Company Expense</th>{data.labels.length > 0 && <th scope="col">Label</th>}<th scope="col" className="bud-right">Transactions</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   {archived.map(c => (
-                    <tr key={c.id}>
+                    <CompanyRow key={c.id} company={company} categoryId={c.id} name={c.name} columns={data.labels.length > 0 ? 5 : 4}>
+                    <tr>
                       <td>{c.name}</td>
+                      <td><CompanyTick company={company} categoryId={c.id} name={c.name} /></td>
                       {data.labels.length > 0 && (
                         <td><LabelSelect className="bud-input" labels={data.labels} value={c.labelId ?? null} name={`Label of archived ${c.name}`}
                           onChange={labelId => save('that label', () => budgetClient.setCategoryLabel(c.id, labelId))} /></td>
@@ -243,6 +256,7 @@ export default function BudgetsPage() {
                         <RetireActions c={c} confirming={confirmId === c.id} onAsk={() => setConfirmId(c.id)} onKeep={() => setConfirmId(null)} onConfirm={() => void retire(c)} />
                       )}</td>
                     </tr>
+                    </CompanyRow>
                   ))}
                 </tbody>
               </table></div>
