@@ -56,6 +56,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 - **Spreadsheets in chat** — attach a budget file; the budget agent reads it (migration 135).
 - **`ToolContext.budgetSheetReader`** — **public API:** new read-only capability for the attached spreadsheet.
 - **Budget spreadsheets** — open .xlsx or .csv files and edit them in Curia (migration 134).
+- **Budgets assistant** — chat beside the grid; proposals shown full width above it.
 
 ### Changed
 
