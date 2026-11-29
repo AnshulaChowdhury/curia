@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { PlanGrid } from './PlanGrid.js';
+import { BudgetsAssistant } from './chat/BudgetChat.js';
 import { LabelSelect } from './LabelSelect.js';
 import { budgetClient, type BudgetLoad, type BudgetsData } from './budget-data.js';
 import {
@@ -59,6 +60,7 @@ export default function BudgetsPage() {
     if (asked.current === mine) setLoad(result);
   }, []);
   useEffect(() => { void refresh(); }, [through, refresh]);
+  const changed = useCallback(() => { void refresh(); }, [refresh]);
 
   const data = load?.state === 'ok' ? load.data : null;
   const all: BudgetCategory[] = data?.categories ?? [];
@@ -130,7 +132,7 @@ export default function BudgetsPage() {
     <BudgetShell active="/budget/budgets" wide>
       <BudgetGate load={load} />
       {data && (
-        <>
+        <BudgetsAssistant plan={data.plan} saving={saving > 0} onChanged={changed}>
           <PlanGrid plan={data.plan} current={currentMonth()} saving={saving > 0} labels={data.labels}
             onLabel={(id, labelId) => save('that label', () => budgetClient.setCategoryLabel(id, labelId))}
             onSet={(id, m, cents) => save('that amount', () => budgetClient.setMonthAmount(id, m, cents))}
@@ -246,7 +248,7 @@ export default function BudgetsPage() {
               </table></div>
             </section>
           )}
-        </>
+        </BudgetsAssistant>
       )}
     </BudgetShell>
   );

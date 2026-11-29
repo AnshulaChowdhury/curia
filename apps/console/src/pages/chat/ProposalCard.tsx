@@ -15,11 +15,15 @@ function describe(row: ProposedRow): string {
   return parts.join(', ');
 }
 
-export function ProposalCard({ proposal, projection, outcome, error, busy, invalid, onEdit, onType, onBad, onApply, onDiscard, onDismiss }: {
+export function ProposalCard({ proposal, projection, outcome, error, busy, invalid, blocked = null, here = false, onEdit, onType, onBad, onApply, onDiscard, onDismiss }: {
   proposal: Proposal | null; projection: Projection | null; outcome: string | null; error: string | null; busy: boolean;
   onType: (name: string, type: CategoryKind) => void;
   /** Some box holds text that is not an amount. */
   invalid: boolean;
+  /** Why applying cannot go ahead just now. */
+  blocked?: string | null;
+  /** The card is on the Budgets page itself. */
+  here?: boolean;
   onEdit: (name: string, month: string, cents: number | null) => void;
   onBad: (cell: string, bad: boolean) => void;
   onApply: () => void; onDiscard: () => void; onDismiss: () => void;
@@ -28,7 +32,7 @@ export function ProposalCard({ proposal, projection, outcome, error, busy, inval
     if (!outcome && !error) return null;
     return (
       <div className="chat-proposal" role="status">
-        {outcome && <span>{outcome} <a href="/budget/budgets">Open Budgets</a></span>}
+        {outcome && <span>{outcome}{!here && <> <a href="/budget/budgets">Open Budgets</a></>}</span>}
         {error && <span className="bud-error">{error}</span>}
         <button type="button" className="btn btn-secondary btn-sm" onClick={onDismiss}>Close</button>
       </div>
@@ -80,9 +84,10 @@ export function ProposalCard({ proposal, projection, outcome, error, busy, inval
         {worth}
       </table></div>
       {invalid && <p className="bud-error" role="alert">Fix the highlighted amount to apply.</p>}
+      {blocked && <p className="bud-error" role="alert">{blocked}</p>}
       {error && <p className="bud-error" role="alert">{error}</p>}
       <div className="bud-actions">
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy || invalid} onClick={onApply}>{busy ? 'Working…' : 'Apply'}</button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy || invalid || blocked !== null} onClick={onApply}>{busy ? 'Working…' : 'Apply'}</button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onDiscard}>Discard</button>
       </div>
     </section>
