@@ -4236,6 +4236,16 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-table .bud-right { text-align: right; font-variant-numeric: tabular-nums; }
 .bud-pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bud-pick select.bud-input { flex: 1; min-width: 150px; }
+.bud-combo { position: relative; flex: 1; min-width: 150px; }
+.bud-combo input.bud-input { padding-right: 28px; }
+.bud-combo::after { content: ''; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; margin-top: -5px; border: solid var(--app-fg-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.bud-hint a { color: inherit; text-decoration: underline; }
+/* The list of a searchable dropdown. It is drawn on the page body, so it carries its own colours and size. */
+.bud-options { position: fixed; z-index: 80; box-sizing: border-box; margin: 0; padding: 4px; list-style: none; overflow-y: auto; font-size: 13px; color: var(--app-fg); background: var(--app-card); border: 1px solid var(--app-border); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); }
+.bud-options li { padding: 8px 10px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }
+.bud-options li[aria-selected="true"] { font-weight: 600; }
+.bud-options li.is-active { background: var(--app-primary); color: var(--app-card); }
+.bud-options li.bud-options-none { cursor: default; color: var(--app-fg-muted); }
 .bud-row-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
 
 /* Budgets page: the add/edit form sits on one line when there is room. */

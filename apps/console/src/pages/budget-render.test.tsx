@@ -35,7 +35,7 @@ describe('overview', () => {
   it('renders bank text as text in the review list', () => {
     const html = renderToStaticMarkup(
       <ReviewList
-        txns={[{ id: 't', account: 'Card', date: '2031-03-02', payee: '<b>MARKET</b>', description: '', amountCents: -2400, categoryId: null, source: null }]}
+        txns={[{ id: 't', account: 'Card', date: '2031-03-02', payee: '<b>MARKET</b>', description: '', amountCents: -2400, categoryId: 'c', source: 'agent_guess' }]}
         categories={[{ id: 'c', name: 'Groceries', kind: 'expense', monthlyCents: 100, rollover: false, archived: false, transactionCount: 0 }]}
         busy={false}
         onCategorise={() => {}}
@@ -65,8 +65,7 @@ describe('archived categories', () => {
         categories={[category({ archived: true })]} busy={false} onCategorise={() => {}}
       />,
     );
-    expect(html).toContain('Old (archived)');
-    expect(html).toContain('disabled=""');
+    expect(html).toContain('value="Old (archived)"');
     expect(html).not.toContain('Confirm guess');
   });
 });

@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { MonthPicker } from './MonthPicker.js';
+import { SearchSelect } from './SearchSelect.js';
 import { displayName, formatCents, formatMonth, type Approval, type BudgetCategory, type BudgetTxn } from './budget-utils.js';
 
 /** How many transactions to list at once; more appear as these are categorised. */
@@ -23,6 +24,8 @@ export function ReviewList({ txns, categories, busy, onCategorise, onApprove }: 
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const remember = (t: BudgetTxn) => chosen[t.id] ?? t.remember ?? false;
   const shown = txns.slice(0, REVIEW_SHOWN);
+  const open = categories.filter(c => !c.archived);
+  const chosenName = (id: string | null) => { const c = categories.find(x => x.id === id); return c ? displayName(c) : ''; };
   // A guess may still point at a category that has since been archived: show it, but it cannot be chosen again.
   const closedFor = (t: BudgetTxn) => categories.find(c => c.id === t.categoryId && c.archived);
   const guesses = shown.flatMap(t => (t.source === 'agent_guess' && t.categoryId && !closedFor(t) ? [{ id: t.id, categoryId: t.categoryId, remember: remember(t) }] : []));
@@ -47,17 +50,17 @@ export function ReviewList({ txns, categories, busy, onCategorise, onApprove }: 
                 <td>{who}<div className="bud-hint">{t.account}</div></td>
                 <td className="bud-right">{formatCents(t.amountCents)}</td>
                 <td><div className="bud-pick">
-                  <select
-                    className="bud-input"
-                    aria-label={`Category for ${who} on ${t.date}`}
-                    value={t.categoryId ?? ''}
+                  <SearchSelect
+                    className="bud-input bud-pick-category"
+                    name={`Category for ${who} on ${t.date}`}
+                    options={open}
+                    value={t.categoryId}
+                    shown={chosenName(t.categoryId)}
+                    placeholder="Choose…"
+                    empty="No category matches"
                     disabled={busy}
-                    onChange={e => { if (e.target.value) onCategorise(t.id, e.target.value, remember(t)); }}
-                  >
-                    <option value="">Choose…</option>
-                    {closed && <option value={closed.id} disabled>{displayName(closed)}</option>}
-                    {categories.filter(c => !c.archived).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
+                    onChoose={categoryId => onCategorise(t.id, categoryId, remember(t))}
+                  />
                   {t.source === 'agent_guess' && <span className="bud-chip">AI suggestion</span>}
                   {t.source === 'agent_guess' && t.categoryId && !closed && (
                     <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onCategorise(t.id, t.categoryId!, remember(t))}>Confirm guess</button>
