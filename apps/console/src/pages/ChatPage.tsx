@@ -16,6 +16,8 @@ import { isApproval, useBudgetProposal } from './chat/useBudgetProposal.js';
 import { ProposalCard } from './chat/ProposalCard.js';
 import { useRuleProposal } from './chat/useRuleProposal.js';
 import { RuleProposalCard } from './chat/RuleProposalCard.js';
+import { useCommentProposal } from './chat/useCommentProposal.js';
+import { CommentProposalCard } from './chat/CommentProposalCard.js';
 
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
@@ -31,10 +33,11 @@ export default function ChatPage() {
   // Looked up when the work ends, not when the message box unlocks: a slow turn does those at different times.
   const changes = useBudgetProposal(conversationId, work !== null);
   const rules = useRuleProposal(conversationId, work !== null);
-  // "yes" while one proposal is on screen approves it here, without going through the assistant. With two on screen it
+  const notes = useCommentProposal(conversationId, work !== null);
+  // "yes" while one proposal is on screen approves it here, without going through the assistant. With more on screen it
   // would be a guess which was meant, so the assistant gets it.
   const say = (text: string) => {
-    const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : [])];
+    const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal ? [notes.apply] : [])];
     if (waiting.length === 1 && isApproval(text)) void waiting[0]!(); else send(text);
   };
 
@@ -70,6 +73,8 @@ export default function ChatPage() {
                   onApply={() => void changes.apply()} onDiscard={() => void changes.discard()} onDismiss={changes.dismiss} />
                 <RuleProposalCard proposal={rules.proposal} outcome={rules.outcome} error={rules.error} busy={rules.busy}
                   onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
+                <CommentProposalCard proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy}
+                  onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
                 <SheetBar sheet={attachment.sheet} ready={framing} open={sheetOpen} busy={attachment.busy} error={attachment.error}
                   hint={askedToAttach} onToggle={() => setSheetOpen(o => !o)} onDetach={() => void attachment.detach()} />
                 <ChatComposer disabled={sending} onSend={say}

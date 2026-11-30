@@ -321,6 +321,7 @@ export class ExecutionLayer {
   private budgetReader?: import('../budget/budget-reader.js').BudgetReader;
   private budgetSheetReader?: import('../budget/sheet-reader.js').BudgetSheetReader;
   private budgetProposer?: import('../budget/proposal-store.js').BudgetProposer;
+  private budgetCommenter?: import('../budget/comment-store.js').BudgetCommenter;
   private budgetRuleAssistant?: import('../budget/rule-proposals.js').BudgetRuleAssistant;
   private taskRepo?: import('../db/task-repo.js').TaskRepo;
   private workingDocsRepo?: import('../db/working-docs-repo.js').WorkingDocsRepo;
@@ -410,6 +411,7 @@ export class ExecutionLayer {
     budgetReader?: import('../budget/budget-reader.js').BudgetReader;
     budgetSheetReader?: import('../budget/sheet-reader.js').BudgetSheetReader;
     budgetProposer?: import('../budget/proposal-store.js').BudgetProposer;
+    budgetCommenter?: import('../budget/comment-store.js').BudgetCommenter;
     budgetRuleAssistant?: import('../budget/rule-proposals.js').BudgetRuleAssistant;
     taskRepo?: import('../db/task-repo.js').TaskRepo;
     workingDocsRepo?: import('../db/working-docs-repo.js').WorkingDocsRepo;
@@ -477,6 +479,7 @@ export class ExecutionLayer {
     this.budgetReader = options?.budgetReader;
     this.budgetSheetReader = options?.budgetSheetReader;
     this.budgetProposer = options?.budgetProposer;
+    this.budgetCommenter = options?.budgetCommenter;
     this.budgetRuleAssistant = options?.budgetRuleAssistant;
     this.taskRepo = options?.taskRepo;
     this.workingDocsRepo = options?.workingDocsRepo;
@@ -539,6 +542,7 @@ export class ExecutionLayer {
       budgetReader: this.budgetReader,
       budgetSheetReader: this.budgetSheetReader,
       budgetProposer: this.budgetProposer,
+      budgetCommenter: this.budgetCommenter,
       budgetRuleAssistant: this.budgetRuleAssistant,
       taskRepo: this.taskRepo,
       workingDocs: this.workingDocsRepo,

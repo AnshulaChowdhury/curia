@@ -395,14 +395,20 @@ export class BudgetStore {
   }
 
   /**
-   * The whole budget: from the first month any open category has its own amount (or `current`, if earlier) through the
-   * last (or `current` or `through`, if later). Longer than the page can show, it starts two years back.
+   * The whole budget: from the first month any open category has its own amount, or any month has a comment (or
+   * `current`, if earlier) through the last (or `current` or `through`, if later). Longer than the page can show, it
+   * starts two years back.
    */
   async planAll(current: string, through?: string): Promise<FullPlan> {
     for (const m of [current, through ?? current]) if (!MONTH.test(m)) throw new BudgetError('month must be YYYY-MM');
     const { rows } = await this.pool.query<{ first: string | null; last: string | null }>(
-      `SELECT min(m.month) AS first, max(m.month) AS last FROM budget_month_amounts m
-       JOIN budget_categories c ON c.id = m.category_id AND c.archived_at IS NULL`);
+      `SELECT min(month) AS first, max(month) AS last FROM (
+         SELECT m.month FROM budget_month_amounts m
+         JOIN budget_categories c ON c.id = m.category_id AND c.archived_at IS NULL
+         UNION ALL
+         SELECT n.month FROM budget_comments n
+         LEFT JOIN budget_categories c ON c.id = n.category_id WHERE c.archived_at IS NULL
+       ) shown`);
     const earliest = [current, rows[0]?.first ?? current].sort()[0]!;
     const latest = [current, rows[0]?.last ?? current, through ?? current].sort()[2]!;
     let from = earliest;

@@ -295,6 +295,8 @@ export interface ToolContext {
   budgetSheetReader?: import('../budget/sheet-reader.js').BudgetSheetReader;
   /** Categorisation rules: read them and propose changes (ADR-074) — for skills declaring 'budgetRuleAssistant'. */
   budgetRuleAssistant?: import('../budget/rule-proposals.js').BudgetRuleAssistant;
+  /** Budget comments: propose them only; the owner approves (ADR-078) — for skills declaring 'budgetCommenter'. */
+  budgetCommenter?: import('../budget/comment-store.js').BudgetCommenter;
   /** Budget proposals — available to skills declaring 'budgetProposer' in capabilities.
    *  Writes a proposal of category changes for the owner to approve (ADR-067). It cannot apply one or change a budget. */
   budgetProposer?: import('../budget/proposal-store.js').BudgetProposer;

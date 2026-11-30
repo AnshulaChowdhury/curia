@@ -4498,6 +4498,26 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-plan tfoot { position: sticky; bottom: 0; z-index: 4; background: var(--app-card); box-shadow: 0 -1px 0 var(--app-primary); }
 .bud-plan tfoot th, .bud-plan tfoot td { height: 24px; padding: 2px 10px 2px 0; background: var(--app-card); border: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .bud-plan tfoot th { text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--app-fg); white-space: nowrap; }
+/* Comments on the grid: a quiet button on each heading, a filled one wherever there is something to read. */
+.bud-comment-btn { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 24px; height: 24px; margin: 0 4px; padding: 0 3px; font: inherit; font-size: 11px; vertical-align: middle; color: var(--app-fg-muted); background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.bud-comment-btn.has-comments { color: var(--app-primary); }
+.bud-comment-btn:hover { background: var(--app-bg-sunken); color: var(--app-fg); }
+.bud-comment-btn:focus-visible { outline: 2px solid var(--app-primary); outline-offset: 1px; }
+.bud-comment-box { width: min(440px, calc(100vw - 32px)); max-height: min(80vh, 640px); box-sizing: border-box; margin: auto; padding: 16px; overflow: auto; color: var(--app-fg); background: var(--app-card); border: 1px solid var(--app-border); border-radius: 12px; }
+.bud-comment-box::backdrop { background: rgb(0 0 0 / 0.45); }
+.bud-comment-box > * + * { margin-top: 12px; }
+.bud-comment-head, .bud-comment-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bud-comment-head { flex-wrap: nowrap; align-items: flex-start; }
+.bud-comment-head .dash-card-title { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.bud-selection { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bud-selection > .bud-fill { flex: 0 1 auto; }
+.bud-selection > .btn { height: 34px; }
+.bud-comment-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.bud-comment-list li { padding: 8px 0; border-bottom: 1px solid var(--app-border-soft); }
+.bud-comment-text { margin: 0 0 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bud-comment-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.bud-comment-form textarea.bud-input { height: auto; padding: 8px 10px; resize: vertical; }
+
 /* On a phone the pinned names give up width to the months. */
 @media (max-width: 600px) {
   .bud-plan tbody th, .bud-plan tfoot th { min-width: 110px; max-width: 130px; white-space: normal; }

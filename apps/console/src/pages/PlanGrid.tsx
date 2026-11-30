@@ -1,10 +1,12 @@
 // The whole budget month by month: a row per category, grouped into income, expenses and savings, a column per month,
 // with net worth underneath if the budget holds. Category names and month headings stay put while it scrolls. Each
 // amount saves as it is edited (empty goes back to the category's usual monthly amount), and the selected one can be
-// copied to every later month. Filtered to some labels, it shows and adds up only their categories.
+// copied to every later month. Category names, month headings and amounts can carry comments. Filtered to some labels,
+// it shows and adds up only their categories.
 
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { formatCents, formatMonth, KIND_LABEL, MAX_GRID_MONTHS, type BudgetLabel, type BudgetPlan, type CategoryKind, type FullPlan } from './budget-utils.js';
+import { formatCents, formatMonth, KIND_LABEL, MAX_GRID_MONTHS, type BudgetComment, type BudgetLabel, type BudgetPlan, type CategoryKind, type CommentPlace, type FullPlan } from './budget-utils.js';
+import { CommentButton, CommentDialog, commentsAt, placeName } from './BudgetComments.js';
 import { LabelSelect } from './LabelSelect.js';
 import { AmountInput } from './AmountInput.js';
 import { NetWorthNote, netWorthRows } from './chat/ProposalNetWorth.js';
@@ -83,7 +85,7 @@ function filteredFooter(categories: BudgetPlan['categories'], months: string[], 
   );
 }
 
-export function PlanGrid({ plan, current, saving = false, labels = [], onSet, onType, onLabel, onFill, onAddMonths }: {
+export function PlanGrid({ plan, current, saving = false, labels = [], comments, onSet, onType, onLabel, onFill, onAddMonths, onAddComment, onDeleteComment }: {
   plan: BudgetPlan & Partial<Pick<FullPlan, 'projection' | 'truncated'>>;
   /** This month, marked in the headings and scrolled into view. */
   current?: string;
@@ -91,13 +93,20 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
   saving?: boolean;
   /** The owner's labels, to put on categories and to filter by. */
   labels?: BudgetLabel[];
+  /** The comments on the grid; null when they could not be read. Left out, the grid has no comments at all. */
+  comments?: BudgetComment[] | null;
   onSet: (categoryId: string, month: string, cents: number | null) => void;
   onType?: (categoryId: string, kind: CategoryKind) => void;
   onLabel?: (categoryId: string, labelId: string | null) => void;
   onFill?: (categoryId: string, months: string[], cents: number) => void;
   onAddMonths?: (count: number) => void;
+  /** Rejects with the reason when the comment was not saved. */
+  onAddComment?: (place: CommentPlace, text: string) => Promise<void>;
+  onDeleteComment?: (id: string) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<Selected | null>(null);
+  /** The place whose comments are open. */
+  const [commenting, setCommenting] = useState<CommentPlace | null>(null);
   const [wanted, setWanted] = useState<string[]>([]);
   // A label deleted since it was pressed no longer filters.
   const chosen = wanted.filter(id => labels.some(l => l.id === id));
@@ -112,6 +121,15 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
   const projection = plan.projection ?? null;
   const projected = new Set(projection?.months.map(m => m.month));
   const future = (m: string) => (projection ? projected.has(m) : current !== undefined && m > current);
+  const canComment = Boolean(comments && onAddComment && onDeleteComment);
+  const names = (place: CommentPlace) => placeName(place, plan.categories);
+  /** A heading always offers its comments; an amount shows a mark only once it has some. */
+  const commentButton = (place: CommentPlace, heading: boolean) => {
+    if (!canComment) return null;
+    const count = commentsAt(comments!, place).length;
+    return heading || count > 0 ? <CommentButton name={names(place)} count={count} onOpen={() => setCommenting(place)} /> : null;
+  };
+  const chosenCell = selected && categories.some(c => c.categoryId === selected.categoryId) && plan.months.includes(selected.month) ? selected : null;
 
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
@@ -148,13 +166,26 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
         <>
           {filtered ? <p className="bud-hint" role="status">Totals count only the labelled categories shown. Net worth is projected for the whole budget only.</p>
             : <NetWorthNote projection={projection} asBudgeted />}
-          {onFill && <FillForward plan={{ months: plan.months, categories }} selected={selected} saving={saving} onFill={onFill} />}
+          {comments === null && <p className="bud-hint" role="status">Comments could not be loaded.</p>}
+          <div className="bud-selection">
+            {onFill && <FillForward plan={{ months: plan.months, categories }} selected={selected} saving={saving} onFill={onFill} />}
+            {/* Always there, so selecting an amount does not move the table under the pointer. */}
+            {canComment && (
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!chosenCell} onClick={() => setCommenting(chosenCell)}
+                aria-label={chosenCell ? `Comment on ${names(chosenCell)}` : undefined}
+                title={chosenCell ? `Comment on ${names(chosenCell)}` : 'Select an amount first. Headings have their own comment buttons.'}>
+                Comment on selected amount
+              </button>
+            )}
+          </div>
           <div className="bud-plan-scroll" ref={scroller}><table className="bud-table bud-plan">
             <thead>
               <tr>
                 <th scope="col">Category</th>
                 {plan.months.map(m => (
-                  <th key={m} scope="col" className={`bud-right${m === current ? ' is-current' : ''}`} aria-current={m === current ? 'date' : undefined}>{formatMonth(m)}</th>
+                  <th key={m} scope="col" className={`bud-right${m === current ? ' is-current' : ''}`} aria-current={m === current ? 'date' : undefined}>
+                    {commentButton({ categoryId: null, month: m }, true)}{formatMonth(m)}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -165,7 +196,7 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
                   {g.rows.map(c => (
                     <tr key={c.categoryId}>
                       <th scope="row" className="bud-name">
-                        {c.name}
+                        {c.name}{commentButton({ categoryId: c.categoryId, month: null }, true)}
                         {onType && (
                           <select className="chat-proposal-type" value={c.kind} aria-label={`Type of ${c.name}`}
                             onChange={e => onType(c.categoryId, e.target.value as CategoryKind)}>
@@ -179,6 +210,7 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
                       </th>
                       {plan.months.map((m, i) => (
                         <td key={m} className="bud-right" onFocus={() => setSelected({ categoryId: c.categoryId, month: m })}>
+                          {commentButton({ categoryId: c.categoryId, month: m }, false)}
                           <AmountInput label={`${c.name}, ${formatMonth(m)}`} cents={c.amounts[i]?.cents ?? null} onSet={cents => onSet(c.categoryId, m, cents)} />
                         </td>
                       ))}
@@ -200,6 +232,10 @@ export function PlanGrid({ plan, current, saving = false, labels = [], onSet, on
             {filtered ? filteredFooter(categories, plan.months, future) : netWorthRows(projection, plan.months)}
           </table></div>
         </>
+      )}
+      {canComment && commenting && (
+        <CommentDialog key={`${commenting.categoryId} ${commenting.month}`} name={names(commenting)} comments={commentsAt(comments!, commenting)}
+          onAdd={text => onAddComment!({ categoryId: commenting.categoryId, month: commenting.month }, text)} onDelete={onDeleteComment!} onClose={() => setCommenting(null)} />
       )}
     </section>
   );

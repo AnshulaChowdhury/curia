@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
+import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetComment, CommentPlace, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -28,6 +28,8 @@ export interface BudgetsData {
   labels: BudgetLabel[];
   /** The whole budget, month by month. */
   plan: FullPlan;
+  /** Comments on the grid; null when they could not be read, which costs only the comments. */
+  comments: BudgetComment[] | null;
 }
 
 export interface DashboardData {
@@ -107,13 +109,21 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
      * later months have been asked for.
      */
     loadBudgets: (current = currentMonth(), through: string | null = null) => load<BudgetsData>(async () => {
-      const [cats, plan, owned] = await Promise.all([
+      const [cats, plan, owned, comments] = await Promise.all([
         categories(),
         call<FullPlan>(`/api/budget/plan?all=1&from=${encodeURIComponent(current)}${through ? `&through=${encodeURIComponent(through)}` : ''}`),
         labels().catch(err => { console.error('budget labels failed to load', err); return []; }),
+        call<{ comments?: BudgetComment[] }>('/api/budget/comments').then(r => r.comments ?? [])
+          .catch(err => { console.error('budget comments failed to load', err); return null; }),
       ]);
-      return { categories: cats, plan, labels: owned };
+      return { categories: cats, plan, labels: owned, comments };
     }),
+    async addComment(place: CommentPlace, text: string): Promise<void> {
+      await call('/api/budget/comments', 'POST', { ...place, text });
+    },
+    async deleteComment(id: string): Promise<void> {
+      await call(`/api/budget/comments/${encodeURIComponent(id)}`, 'DELETE');
+    },
     /** What still needs a category, in one month or in all of them. */
     loadReview: (month: string, allMonths: boolean) => load<ReviewData>(async () => {
       const [cats, review] = await Promise.all([

@@ -136,7 +136,9 @@ export default function BudgetsPage() {
       <BudgetGate load={load} />
       {data && (
         <BudgetsAssistant plan={data.plan} saving={saving > 0} onChanged={changed}>
-          <PlanGrid plan={data.plan} current={currentMonth()} saving={saving > 0} labels={data.labels}
+          <PlanGrid plan={data.plan} current={currentMonth()} saving={saving > 0} labels={data.labels} comments={data.comments}
+            onAddComment={async (place, text) => { await budgetClient.addComment(place, text); await refresh(); }}
+            onDeleteComment={async id => { await budgetClient.deleteComment(id); await refresh(); }}
             onLabel={(id, labelId) => save('that label', () => budgetClient.setCategoryLabel(id, labelId))}
             onSet={(id, m, cents) => save('that amount', () => budgetClient.setMonthAmount(id, m, cents))}
             onType={(id, kind) => save('that type', () => budgetClient.setKind(id, kind))}

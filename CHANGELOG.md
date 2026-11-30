@@ -13,6 +13,10 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ## [Unreleased]
 
+### Added
+
+- **Budget comments** — on categories, months and amounts; assistant comments need your approval.
+
 ### Fixed
 
 - **Categorize list** — last column clears the scrollbar; sideways scrollbar stays visible.
