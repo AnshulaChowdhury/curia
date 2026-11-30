@@ -4402,23 +4402,42 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-approve-all { align-self: flex-start; margin-bottom: 8px; }
 /* The rules with the assistant beside them; on a narrow screen the assistant covers the page. */
 /* The panel gives up width first: what it sits beside is a table or a document. */
-.bud-rules-split { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 440px); gap: 14px; align-items: start; }
+.bud-rules-split { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 440px); gap: 6px; align-items: start; }
+/* With the assistant beside it, the page runs close to the window's edges. */
+.bud-scroll:has(.bud-rules-split) { padding: 6px; }
+.bud-body:has(.bud-rules-split) { max-width: none; }
 .bud-rules-split.is-closed { grid-template-columns: minmax(0, 1fr); }
 .bud-rules-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .bud-rules-main > .chat-proposal { margin: 0; }
 .bud-chat-open { align-self: flex-end; }
-.chat-page.bud-chat { position: sticky; top: 0; height: calc(100vh - 200px); height: calc(100dvh - 200px); min-height: 440px; border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-bg); }
+/* As tall as the window allows below the top bar and the tabs. */
+.chat-page.bud-chat { position: sticky; top: 0; height: calc(100vh - 108px); height: calc(100dvh - 108px); min-height: 400px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-bg); }
 .chat-page.bud-chat[hidden] { display: none; }
-.bud-chat-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--app-border); }
+.bud-chat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 3px 3px 8px; border-bottom: 1px solid var(--app-border); }
 .bud-chat-head .dash-card-title { margin: 0; }
-.bud-chat .chat-messages { padding: 12px; scrollbar-gutter: auto; }
-.bud-chat .chat-composer { padding: 10px 12px; }
-.bud-chat-cards { flex: none; max-height: 45%; overflow: auto; padding: 0 12px; }
-.bud-chat-start { margin: 10px 12px 0; }
+.bud-chat-head .btn-sm { padding: 2px 8px; font-size: 12px; }
+.bud-chat .chat-messages { padding: 4px 6px 6px; gap: 6px; scrollbar-gutter: auto; }
+.bud-chat .msg-bubble { max-width: 100%; padding: 5px 8px; line-height: 1.4; border-radius: 8px; }
+.bud-chat .msg-bubble.user { max-width: 90%; border-radius: 8px 8px 2px 8px; }
+.bud-chat .msg-bubble.status, .bud-chat .msg-bubble.error { padding: 0; }
+/* Marked-up replies space their own paragraphs: the line breaks between the tags must not show as blank lines. */
+.bud-chat .msg-bubble.agent:has(> span > :is(p, ul, ol)) { white-space: normal; }
+.bud-chat .msg-bubble.agent :is(p, li) { white-space: pre-line; }
+.bud-chat .msg-bubble.agent p, .bud-chat .msg-bubble.agent ul { margin-bottom: 5px; }
+.bud-chat .msg-bubble.agent > span > :last-child { margin-bottom: 0; }
+.bud-chat .msg-time { margin-top: 1px; font-size: 10px; }
+.bud-chat .chat-composer { padding: 5px; gap: 5px; }
+.bud-chat .chat-composer textarea { min-height: 34px; padding: 7px 8px; }
+.bud-chat .chat-composer .btn { height: 34px; padding: 0 10px; }
+.bud-chat-cards { flex: none; max-height: 45%; overflow: auto; padding: 0 6px; }
+.bud-chat-cards .chat-proposal { gap: 6px; margin-bottom: 5px; padding: 6px 8px; }
+.bud-chat-start { margin: 5px 5px 0; }
+/* Thin scrollbars in the theme's colours: the browser's own are a white bar in dark mode. */
+.bud-scroll, .bud-chat .chat-messages, .bud-chat-cards { scrollbar-width: thin; scrollbar-color: var(--app-input-bd) transparent; }
 .bud-rule-changes { margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; overflow-wrap: anywhere; }
 @media (max-width: 900px) {
   .bud-rules-split { grid-template-columns: minmax(0, 1fr); }
-  .chat-page.bud-chat { position: fixed; inset: 8px; height: auto; min-height: 0; z-index: 60; }
+  .chat-page.bud-chat { position: fixed; inset: 4px; height: auto; min-height: 0; z-index: 60; }
 }
 /* On a phone each transaction stacks: date and amount, then the payee, then the choice, with nothing off to the side. */
 @media (max-width: 640px) {
