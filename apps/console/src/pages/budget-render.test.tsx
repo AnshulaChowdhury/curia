@@ -172,7 +172,7 @@ describe('budget by month', () => {
       { categoryId: 'c', name: 'Nest egg', kind: 'savings', amounts: [cell(100000), cell(100000)] },
     ] }} />);
     expect(html).not.toContain('<i>');
-    for (const text of ['Income', 'Expenses', 'Savings', 'Total income', 'Left over', '$2,000.00', '$5,000.00', 'value="2000.00"']) expect(html).toContain(text);
+    for (const text of ['Total income', 'Total expenses', 'Total savings', 'Left over', 'Canadian dollars', '2,000', '5,000', 'value="2,000"']) expect(html).toContain(text);
     expect(html.indexOf('Total income')).toBeLessThan(html.indexOf('Rent'));
   });
   it('says how to begin when there are no categories', () => {

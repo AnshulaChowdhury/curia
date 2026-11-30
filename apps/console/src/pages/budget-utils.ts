@@ -120,6 +120,24 @@ export function formatMonth(month: string, locale?: string): string {
   return d.toLocaleDateString(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' });
 }
 
+/** "Nov 2026", for a column heading. */
+export function formatMonthShort(month: string, locale?: string): string {
+  if (!isMonth(month)) return month;
+  const d = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1));
+  return d.toLocaleDateString(locale, { year: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+/**
+ * A figure in a table whose caption names the currency: "6,000", with cents only when there are some. Always grouped
+ * with commas, so that what a box shows can be read back by parseDollarsToCents.
+ */
+export function formatAmount(cents: number): string {
+  const abs = Math.abs(Math.trunc(cents));
+  const whole = Math.floor(abs / 100).toLocaleString('en-CA');
+  const rest = abs % 100;
+  return `${cents < 0 && abs > 0 ? '-' : ''}${whole}${rest ? `.${String(rest).padStart(2, '0')}` : ''}`;
+}
+
 /** Format integer cents as currency. Never uses floats for the arithmetic. */
 export function formatCents(cents: number, currency = 'CAD', locale?: string): string {
   const sign = cents < 0 ? '-' : '';

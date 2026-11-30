@@ -4469,35 +4469,6 @@ table.records-table tbody tr.active td { background: transparent; }
 .sheet-host { position: absolute; inset: 0; }
 .sheet-converter { position: absolute; width: 0; height: 0; border: 0; }
 
-/* Budgets month by month */
-.bud-plan tbody th { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--app-fg); text-align: left; padding: 4px 10px 4px 0; border-bottom: 0; }
-.bud-plan .bud-plan-group th { padding-top: 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--app-fg-muted); }
-.bud-plan .bud-plan-total th, .bud-plan .bud-plan-total td { font-weight: 600; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid var(--app-border); }
-.bud-plan td { padding-top: 4px; padding-bottom: 4px; }
-.bud-plan .bud-plan-input { width: 104px; text-align: right; }
-.bud-plan td { white-space: nowrap; }
-.bud-plan thead th.is-current { color: var(--app-primary); box-shadow: inset 0 -2px 0 var(--app-primary); }
-.bud-plan tbody th .chat-proposal-type { display: block; width: 150px; margin-top: 2px; font-weight: 400; }
-.bud-body .bud-labelfilter { height: auto; margin: 0; align-items: center; flex-wrap: wrap; }
-.bud-labels { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.bud-labels li, .bud-labelnew { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.bud-labels li > span:first-child { min-width: 140px; font-weight: 600; }
-.bud-labelnew .bud-input { flex: 0 1 260px; width: 260px; }
-.bud-table .bud-label-pick { width: 200px; min-width: 130px; max-width: 100%; }
-/* One height whether it is a hint or a button, so choosing an amount does not move the table under the pointer. */
-/* Its height and the filter's grow when they wrap, unlike a form's button row, which these rows borrow. */
-.bud-body .bud-fill { height: auto; margin: 0; min-height: 34px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.bud-plan-scroll { min-width: 0; max-height: 70vh; overflow: auto; scroll-padding: 32px 0 64px 210px; /* a box tabbed to is not left under the pinned names */ }
-/* Month headings, category names and net worth stay put while the amounts scroll under them. */
-.bud-plan thead th { position: sticky; top: 0; z-index: 2; background: var(--app-card); padding-right: 10px; }
-.bud-plan tbody th, .bud-plan tfoot th { position: sticky; left: 0; z-index: 1; background: var(--app-card); min-width: 180px; max-width: 240px; }
-.bud-plan thead th:first-child { left: 0; z-index: 3; }
-/* A group heading spans the table, so its words are pinned rather than the cell. */
-.bud-plan .bud-plan-group th { position: static; max-width: none; }
-.bud-plan .bud-plan-group th span { position: sticky; left: 0; }
-.bud-plan tfoot { position: sticky; bottom: 0; z-index: 4; background: var(--app-card); box-shadow: 0 -1px 0 var(--app-primary); }
-.bud-plan tfoot th, .bud-plan tfoot td { height: 24px; padding: 2px 10px 2px 0; background: var(--app-card); border: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.bud-plan tfoot th { text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--app-fg); white-space: nowrap; }
 /* Comments on the grid: a quiet button on each heading, a filled one wherever there is something to read. */
 .bud-comment-btn { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 24px; height: 24px; margin: 0 4px; padding: 0 3px; font: inherit; font-size: 11px; vertical-align: middle; color: var(--app-fg-muted); background: none; border: 0; border-radius: 4px; cursor: pointer; }
 .bud-comment-btn.has-comments { color: var(--app-primary); }
@@ -4509,21 +4480,80 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-comment-head, .bud-comment-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bud-comment-head { flex-wrap: nowrap; align-items: flex-start; }
 .bud-comment-head .dash-card-title { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.bud-selection { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.bud-selection > .bud-fill { flex: 0 1 auto; }
-.bud-selection > .btn { height: 34px; }
 .bud-comment-list { margin: 12px 0 0; padding: 0; list-style: none; }
 .bud-comment-list li { padding: 8px 0; border-bottom: 1px solid var(--app-border-soft); }
 .bud-comment-text { margin: 0 0 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bud-comment-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .bud-comment-form textarea.bud-input { height: auto; padding: 8px 10px; resize: vertical; }
 
+/* Budgets month by month: a dense ruled table. Every cell draws its right and bottom line, so the lines stay with the
+   pinned headings and names while the rest scrolls under them. */
+.bud-plan-tools, .bud-selection { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bud-selection > .btn { height: 34px; }
+.bud-selection > .bud-fill { flex: 0 1 auto; }
+.bud-body .bud-labelfilter { height: auto; margin: 0; align-items: center; flex-wrap: wrap; }
+.bud-labels { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bud-labels li, .bud-labelnew { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bud-labels li > span:first-child { min-width: 140px; font-weight: 600; }
+.bud-labelnew .bud-input { flex: 0 1 260px; width: 260px; }
+.bud-table .bud-label-pick { width: 200px; min-width: 130px; max-width: 100%; }
+/* One height whether it is a hint or a button, so choosing an amount does not move the table under the pointer. */
+/* Its height and the filter's grow when they wrap, unlike a form's button row, which these rows borrow. */
+.bud-body .bud-fill { height: auto; margin: 0; min-height: 34px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bud-plan-scroll {
+  --plan-line: color-mix(in srgb, var(--app-fg) 14%, var(--app-card));
+  --plan-head: color-mix(in srgb, var(--app-fg) 4%, var(--app-card));
+  --plan-total: color-mix(in srgb, var(--app-fg) 7%, var(--app-card));
+  min-width: 0; max-height: 70vh; overflow: auto; border: 1px solid var(--plan-line); border-radius: 6px;
+  scroll-padding: 40px 0 64px 240px; /* a box tabbed to is not left under the pinned names */
+}
+.bud-table.bud-plan { border-collapse: separate; border-spacing: 0; }
+.bud-table.bud-plan tr > th, .bud-table.bud-plan tr > td { height: 32px; padding: 0 10px; background: var(--app-card); border: 0; border-right: 1px solid var(--plan-line); border-bottom: 1px solid var(--plan-line); vertical-align: middle; white-space: nowrap; }
+.bud-table.bud-plan tr > :last-child { border-right: 0; }
+.bud-table.bud-plan > :last-child > tr:last-child > * { border-bottom: 0; }
+/* Month headings, category names and net worth stay put while the amounts scroll under them. */
+.bud-table.bud-plan thead th { position: sticky; top: 0; z-index: 2; height: 36px; min-width: 104px; background: var(--plan-head); font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--app-fg); text-align: right; }
+.bud-table.bud-plan thead th:first-child { left: 0; z-index: 3; text-align: left; }
+.bud-table.bud-plan thead th.is-past { color: var(--app-fg-muted); font-weight: 500; }
+.bud-table.bud-plan thead th.is-current { background: var(--app-card); box-shadow: inset 0 3px 0 var(--app-primary); font-weight: 700; }
+.bud-table.bud-plan tbody th, .bud-table.bud-plan tfoot th { position: sticky; left: 0; z-index: 1; min-width: 232px; max-width: 280px; text-align: left; font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--app-fg); white-space: normal; overflow-wrap: anywhere; }
+.bud-table.bud-plan .bud-name { padding-left: 40px; padding-right: 30px; font-weight: 400; }
+.bud-table.bud-plan td { font-variant-numeric: tabular-nums; }
+.bud-table.bud-plan td.is-past { color: var(--app-fg-muted); }
+.bud-table.bud-plan td.is-current { border-right-color: color-mix(in srgb, var(--app-primary) 45%, var(--app-card)); }
+.bud-table.bud-plan .bud-plan-total > *, .bud-table.bud-plan tfoot tr > * { background: var(--plan-total); font-weight: 700; }
+.bud-table.bud-plan tbody .bud-plan-total th, .bud-table.bud-plan tfoot th { padding-left: 28px; }
+.bud-table.bud-plan .bud-plan-gap td { height: 10px; padding: 0; background: var(--app-card); border-right: 0; }
+.bud-plan-fold { position: absolute; top: 50%; left: 2px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-top: -12px; padding: 0; color: inherit; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.bud-plan-fold:hover { background: var(--app-card); }
+.bud-plan-fold:focus-visible { outline: 2px solid var(--app-primary); outline-offset: -2px; }
+/* An amount is the cell: no box until it is pointed at or typed in. */
+.bud-table.bud-plan td.bud-plan-cell { position: relative; padding: 0; }
+.bud-plan .bud-plan-input { display: block; width: 100%; min-width: 104px; height: 31px; padding: 0 10px; text-align: right; font-variant-numeric: tabular-nums; color: inherit; background: transparent; border: 0; border-radius: 0; }
+.bud-plan .bud-plan-input:hover { box-shadow: inset 0 0 0 1px var(--app-fg-muted); }
+.bud-plan .bud-plan-input:focus, .bud-plan .bud-plan-input:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--app-primary); }
+.bud-plan .bud-plan-input[aria-invalid="true"] { box-shadow: inset 0 0 0 2px var(--app-destructive); }
+/* Comment buttons sit in a corner of their cell, out of the figures' way. */
+.bud-plan .bud-comment-btn { position: absolute; top: 50%; left: 2px; z-index: 1; margin: -12px 0 0; }
+.bud-plan tbody th .bud-comment-btn { left: auto; right: 3px; }
+@media (hover: hover) {
+  .bud-plan .bud-comment-btn:not(.has-comments) { opacity: 0; }
+  .bud-plan th:hover > .bud-comment-btn, .bud-plan .bud-comment-btn:focus-visible { opacity: 1; }
+}
+.bud-plan-pickers { display: none; gap: 4px; flex-wrap: wrap; padding-bottom: 5px; font-weight: 400; }
+.bud-plan.is-editing .bud-plan-pickers { display: flex; }
+.bud-plan-pickers .chat-proposal-type { max-width: 100%; }
+.bud-plan tfoot { position: sticky; bottom: 0; z-index: 4; }
+.bud-table.bud-plan tfoot tr:first-child > * { border-top: 1px solid var(--app-primary); }
+.bud-table.bud-plan tfoot tr > * { height: 28px; }
+
+@media (min-width: 601px) { .bud-table.bud-plan tbody .bud-plan-total th { white-space: nowrap; } }
 /* On a phone the pinned names give up width to the months. */
 @media (max-width: 600px) {
-  .bud-plan tbody th, .bud-plan tfoot th { min-width: 110px; max-width: 130px; white-space: normal; }
-  .bud-plan tbody th .chat-proposal-type { width: 112px; }
-  .bud-plan .bud-plan-input { width: 88px; }
-  .bud-plan-scroll { scroll-padding-left: 140px; }
+  .bud-table.bud-plan tbody th, .bud-table.bud-plan tfoot th { min-width: 130px; max-width: 150px; }
+  .bud-table.bud-plan .bud-name { padding-left: 28px; }
+  .bud-plan .bud-plan-input, .bud-table.bud-plan thead th { min-width: 92px; }
+  .bud-plan-scroll { scroll-padding-left: 150px; }
 }
 
 /* Proposed budget changes, above the message box */
