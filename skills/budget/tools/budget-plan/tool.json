@@ -1,7 +1,7 @@
 {
   "name": "budget-plan",
-  "description": "What the owner's budget holds month by month: every open category (income, expense or savings) with its budgeted amount in Canadian dollars for each month. Defaults to six months from the current one. Read-only. With `labels`, only categories carrying one of them.",
-  "version": "0.2.0",
+  "description": "What the owner's budget holds month by month: every open category (income, expense or savings) with its budgeted amount in Canadian dollars for each month. Also the comments on those categories and months. Defaults to six months from the current one. Read-only. With `labels`, only categories carrying one of them.",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
@@ -14,7 +14,9 @@
     "leftOut": "object? (unlabelled categories)",
     "currency": "CAD",
     "months": "array",
-    "categories": "array (name, type, amounts by month)"
+    "categories": "array (name, type, amounts by month)",
+    "comments": "array? (category and/or month, text, by: owner or assistant)",
+    "commentsLeftOut": "number? (older comments not listed)"
   },
   "permissions": [],
   "secrets": [],

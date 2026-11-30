@@ -283,6 +283,7 @@ import { BankPhones } from './budget/bank-phones.js';
 import { BudgetCategoriser } from './budget/categoriser.js';
 import { LabelStore } from './budget/label-store.js';
 import { RuleProposalStore, type BudgetRuleAssistant } from './budget/rule-proposals.js';
+import { CommentStore, type BudgetCommenter } from './budget/comment-store.js';
 import { PlaidClient, plaidCredentialsFrom } from './budget/plaid-client.js';
 import { booksServiceFromEnv } from './books/books-service-client.js';
 import { PipelineStateStore } from './books/pipeline-state-store.js';
@@ -1721,7 +1722,8 @@ async function main(): Promise<void> {
 
   // The budget specialist's read-only view of the owner's personal budget (ADR-062).
   const budgetProjector = new NetWorthProjector(new BudgetStore(pool), new AccountStore(pool), config.timezone);
-  const budgetReader = new BudgetReader(new BudgetStore(pool), budgetProjector, () => new LabelStore(pool).list());
+  const budgetComments = new CommentStore(pool);
+  const budgetReader = new BudgetReader(new BudgetStore(pool), budgetProjector, () => new LabelStore(pool).list(), () => budgetComments.list());
 
   // Layer 1 inbound injection scanner — extra patterns come from the already-merged
   // config (default.yaml + local.yaml, see loadYamlConfig()) so operator overrides in
@@ -1750,6 +1752,11 @@ async function main(): Promise<void> {
   const budgetRuleAssistant: BudgetRuleAssistant = {
     read: input => budgetRuleProposals.read(input),
     propose: (conversationId, rules) => budgetRuleProposals.propose(conversationId, rules),
+  };
+
+  // And for comments on the month grid: the specialist reads them with the plan and proposes new ones (ADR-078).
+  const budgetCommenter: BudgetCommenter = {
+    propose: (conversationId, comments) => budgetComments.propose(conversationId, comments),
   };
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
@@ -2725,7 +2732,7 @@ async function main(): Promise<void> {
   // the subscriber and sweep below. Wiring the lookup while those are off would let a
   // pending row block that agent in that conversation with nothing left to resolve it.
   const lateDeliveryConfig = resolveLateDeliveryConfig(yamlConfig.delegate);
-  const executionLayer = new ExecutionLayer(toolRegistry, logger, { bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, nylasCalendarClient, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, executiveProfileService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, booksReader, budgetReader, budgetSheetReader, budgetProposer, budgetRuleAssistant, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
+  const executionLayer = new ExecutionLayer(toolRegistry, logger, { bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, nylasCalendarClient, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, executiveProfileService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, booksReader, budgetReader, budgetSheetReader, budgetProposer, budgetRuleAssistant, budgetCommenter, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
     findInFlight: (targetAgent: string, originConversationId: string) =>
       findInFlightPendingDelegation(pool, { targetAgent, originConversationId }),
     acquireRunning: (params: Parameters<typeof acquireRunningDelegation>[1]) =>

@@ -100,7 +100,7 @@ describe('budget client', () => {
     const seen: Seen[] = [];
     const client = fake(seen, path => reply(path, json({ links: [] })));
     expect(await client.loadBudgets('2031-05')).toMatchObject({ state: 'ok', data: { categories: CATEGORIES } });
-    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/labels', '/api/budget/plan?all=1&from=2031-05']);
+    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/comments', '/api/budget/labels', '/api/budget/plan?all=1&from=2031-05']);
   });
   it('loads what needs a category that month', async () => {
     const seen: Seen[] = [];

@@ -27,6 +27,24 @@ function build() {
 }
 
 describe('BudgetReader', () => {
+  it('gives the comments on the categories and months it lists, and no others', async () => {
+    const { store } = build();
+    const note = (over: object) => ({ id: 'n', categoryId: null, category: null, month: null, text: 't', author: 'owner' as const, createdAt: '', ...over });
+    const comments = vi.fn(async () => [
+      note({ categoryId: 'c9', category: 'Pay', text: 'about pay' }),
+      note({ month: '2031-04', text: 'about april', author: 'assistant' }),
+      note({ categoryId: 'c9', category: 'Pay', month: '2031-03', text: 'one amount' }),
+      note({ month: '2032-01', text: 'another month' }),
+      note({ categoryId: 'other', category: 'Other', text: 'another category' }),
+    ]);
+    const plan = await new BudgetReader(store, undefined, undefined, comments).plan('2031-03', 2);
+    expect(plan.comments).toEqual([
+      { category: 'Pay', text: 'about pay', by: 'owner' },
+      { month: '2031-04', text: 'about april', by: 'assistant' },
+      { category: 'Pay', month: '2031-03', text: 'one amount', by: 'owner' },
+    ]);
+  });
+
   it('gives dollars, not cents', async () => {
     const s = await build().reader.summary('2031-03');
     expect(s.categories[0]).toEqual({ name: 'Groceries', budgeted: 500, spent: 123.45, remaining: 376.55, state: 'under' });

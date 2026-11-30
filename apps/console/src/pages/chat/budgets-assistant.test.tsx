@@ -15,6 +15,7 @@ const chat = vi.hoisted(() => ({
   send: vi.fn(async () => {}), work: null as unknown,
   budget: vi.fn(async (): Promise<unknown> => ({ proposal: null, projection: null })), apply: vi.fn(async () => ({ created: 0, updated: 1, archived: 0 })),
   rules: vi.fn(async (): Promise<unknown> => null),
+  comments: vi.fn(async (): Promise<unknown> => null), addComments: vi.fn(async () => ({ added: 1 })),
 }));
 vi.mock('./useChatSession.js', () => ({
   useChatSession: () => ({ messages: [], sending: false, work: chat.work, hasMore: false, loadingHistory: false, send: chat.send, loadMore: async () => {}, conversationId: 'chat-1', ready: true, ensureConversationId: () => 'chat-1' }),
@@ -27,6 +28,10 @@ vi.mock('./rule-proposal-client.js', async original => ({
   ...(await original<typeof import('./rule-proposal-client.js')>()),
   ruleProposalClient: { pending: chat.rules, apply: vi.fn(), discard: vi.fn() },
 }));
+vi.mock('./comment-proposal-client.js', async original => ({
+  ...(await original<typeof import('./comment-proposal-client.js')>()),
+  commentProposalClient: { pending: chat.comments, apply: chat.addComments, discard: vi.fn() },
+}));
 
 const plan = (rent: number | null): BudgetPlan => ({
   months: ['2031-03', '2031-04'],
@@ -35,7 +40,7 @@ const plan = (rent: number | null): BudgetPlan => ({
 const proposal: Proposal = { id: 'p', expiresAt: '', rows: [{ action: 'update', name: 'Rent', kind: 'expense', previousKind: 'expense', amounts: [{ month: '2031-03', cents: 250000, was: 200000 }] }] };
 
 let root: Root | null = null;
-beforeEach(() => { vi.clearAllMocks(); window.matchMedia = ((query: string) => ({ matches: query === '(min-width: 1200px)' })) as never; chat.work = null; chat.budget.mockImplementation(async () => ({ proposal, projection: null })); });
+beforeEach(() => { vi.clearAllMocks(); chat.comments.mockImplementation(async () => null); chat.rules.mockImplementation(async () => null); window.matchMedia = ((query: string) => ({ matches: query === '(min-width: 1200px)' })) as never; chat.work = null; chat.budget.mockImplementation(async () => ({ proposal, projection: null })); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; });
 
 async function show(over: { rent?: number | null; saving?: boolean } = {}) {
@@ -107,6 +112,18 @@ describe('BudgetsAssistant', () => {
     await say('yes');
     expect(chat.apply).not.toHaveBeenCalled();
     expect(chat.send).toHaveBeenCalledWith('yes');
+  });
+
+  it('shows proposed comments in the panel and adds them on "yes", then has the budget read again', async () => {
+    chat.budget.mockImplementation(async () => ({ proposal: null, projection: null }));
+    chat.comments.mockImplementation(async () => ({ id: 'n', expiresAt: '', changes: [{ categoryId: 'r', category: 'Rent', month: null, text: 'Goes up in May' }] }));
+    const { say, host, onChanged } = await show();
+    expect(host.querySelector('aside')!.textContent).toContain('Proposed budget comments: 1');
+    expect(chat.addComments).not.toHaveBeenCalled();
+    await say('yes');
+    expect(chat.addComments).toHaveBeenCalledWith('n', 'chat-1');
+    expect(onChanged).toHaveBeenCalled();
+    expect(host.textContent).toContain('Added 1 comment.');
   });
 
   it('on a phone, points to a proposal the panel covers and does not take "yes" for it', async () => {

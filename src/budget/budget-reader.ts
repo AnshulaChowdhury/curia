@@ -6,11 +6,14 @@
 // are returned as data only.
 
 import { BudgetError, type BudgetStore, type BudgetTransaction, type CategoryKind } from './budget-store.js';
+import type { BudgetComment } from './comment-store.js';
 import type { NetWorthProjector, Projection } from './projection.js';
 
 type Store = Pick<BudgetStore, 'summary' | 'plan' | 'listTransactions' | 'totalTransactions' | 'listCategories'>;
 /** The owner's labels, to turn the names asked for into ids. */
 export type LabelList = () => Promise<Array<{ id: string; name: string }>>;
+/** The comments on the month grid (ADR-078), for reading. */
+export type CommentList = () => Promise<BudgetComment[]>;
 
 /** What a label picks out: the account a transaction is on, or the category it is in. */
 export type LabelBy = 'account' | 'category';
@@ -36,6 +39,8 @@ async function chooseLabels(list: LabelList | undefined, asked: string[]): Promi
 
 const dollars = (cents: number): number => Math.round(cents) / 100;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** Comments given with one reading of the plan, the newest ones. */
+export const MAX_COMMENTS_READ = 150;
 
 export interface BudgetSummaryForAgent {
   month: string;
@@ -65,6 +70,13 @@ export interface BudgetPlanForAgent {
   /** Given when labels were asked for. */
   labelFilter?: { labels: string[]; by: 'category' };
   leftOut?: { unlabelledCategories: string[] };
+  /**
+   * Comments on these categories and months. One with a category and no month is about the category; one with a month
+   * and no category is about the month; one with both is about that amount.
+   */
+  comments?: Array<{ category?: string; month?: string; text: string; by: 'owner' | 'assistant' }>;
+  /** Older comments not listed, so that a reply stays a readable size. */
+  commentsLeftOut?: number;
 }
 
 export interface BudgetTransactionForAgent {
@@ -128,7 +140,7 @@ export function projectionForAgent(p: Projection): ProjectionForAgent {
 
 export class BudgetReader {
   constructor(private readonly store: Store, private readonly projector?: Pick<NetWorthProjector, 'current' | 'currentForLabels'>,
-    private readonly labelList?: LabelList) {}
+    private readonly labelList?: LabelList, private readonly commentList?: CommentList) {}
 
   /** Net worth today and where the budget as it stands takes it. Totals only: no account is named. */
   netWorth(months?: number): Promise<ProjectionForAgent>;
@@ -192,10 +204,17 @@ export class BudgetReader {
     const chosen = labels ? await chooseLabels(this.labelList, labels) : null;
     const p = await this.store.plan(from, Number.isFinite(months) ? Math.min(Math.max(1, Math.floor(months)), 24) : 6);
     const wanted = new Set(chosen?.ids);
+    const listed = p.categories.filter(c => !chosen || (c.labelId !== null && wanted.has(c.labelId)));
+    const ids = new Set(listed.map(c => c.categoryId));
+    const comments = (this.commentList ? await this.commentList() : [])
+      .filter(c => (c.categoryId === null || ids.has(c.categoryId)) && (c.month === null || p.months.includes(c.month)))
+      .map(c => ({ ...(c.category === null ? {} : { category: c.category }), ...(c.month === null ? {} : { month: c.month }), text: c.text, by: c.author }));
     return {
       currency: 'CAD',
       months: p.months,
-      categories: p.categories.filter(c => !chosen || (c.labelId !== null && wanted.has(c.labelId))).map(c => ({
+      ...(comments.length ? { comments: comments.slice(-MAX_COMMENTS_READ) } : {}),
+      ...(comments.length > MAX_COMMENTS_READ ? { commentsLeftOut: comments.length - MAX_COMMENTS_READ } : {}),
+      categories: listed.map(c => ({
         name: c.name,
         type: c.kind,
         amounts: Object.fromEntries(p.months.map((m, i) => { const cents = c.amounts[i]?.cents ?? null; return [m, cents === null ? null : dollars(cents)]; })),

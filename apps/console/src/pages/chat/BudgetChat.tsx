@@ -11,6 +11,8 @@ import { staleFigures } from './stale-figures.js';
 import type { BudgetPlan } from '../budget-utils.js';
 import { useRuleProposal } from './useRuleProposal.js';
 import { RuleProposalCard } from './RuleProposalCard.js';
+import { useCommentProposal } from './useCommentProposal.js';
+import { CommentProposalCard } from './CommentProposalCard.js';
 
 export const RULES_REQUEST = 'Look at my budget transactions that no categorisation rule covers and propose rules for them.';
 
@@ -53,7 +55,7 @@ export function useChatPanel() {
   return { open, started, show: () => { setStarted(true); setOpen(true); }, hide: () => setOpen(false) };
 }
 
-/** "yes" approves the one proposal that can be applied; with none or two it is just a message to the assistant. */
+/** "yes" approves the one proposal that can be applied; with none or several it is just a message to the assistant. */
 function approveOrSend(text: string, ready: Array<() => Promise<void>>, send: (text: string) => Promise<void>) {
   if (ready.length === 1 && isApproval(text)) void ready[0]!();
   else void send(text);
@@ -102,6 +104,7 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   const { work, send, conversationId } = session;
   const changes = useBudgetProposal(conversationId, work !== null, onChanged);
   const rules = useRuleProposal(conversationId, work !== null, onChanged);
+  const notes = useCommentProposal(conversationId, work !== null, onChanged);
 
   // A proposal is compared with the budget as it stands now, not as last read.
   const proposed = changes.proposal?.id;
@@ -116,7 +119,7 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   // A budget proposal is shown on the page. Where the panel covers the page, "yes" must not approve what is not in view.
   const hidden = changes.proposal !== null && panel.open && coversPage();
   const say = (text: string) => approveOrSend(text, hidden ? [] : [
-    ...(changes.proposal && !waits ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []),
+    ...(changes.proposal && !waits ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal ? [notes.apply] : []),
   ], send);
 
   return (
@@ -131,7 +134,7 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
       {panel.started && (
         <aside className="chat-page bud-chat" aria-label="Budget assistant" hidden={!panel.open}>
           <ChatPanel session={session} onSay={say} onClose={panel.hide}
-            cards={hidden || rules.proposal || rules.outcome || rules.error ? (
+            cards={hidden || rules.proposal || rules.outcome || rules.error || notes.proposal || notes.outcome || notes.error ? (
               <>
                 {hidden && (
                   <div className="chat-proposal" role="status">
@@ -141,6 +144,8 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
                 )}
                 <RuleProposalCard proposal={rules.proposal} outcome={rules.outcome} error={rules.error} busy={rules.busy}
                   onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
+                <CommentProposalCard proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy}
+                  onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
               </>
             ) : undefined} />
         </aside>

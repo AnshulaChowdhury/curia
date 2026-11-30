@@ -36,6 +36,11 @@ export interface BudgetCategory {
 /** A label the owner made, and how much carries it. */
 export interface BudgetLabel { id: string; name: string; accounts: number; categories: number }
 
+/** Where a comment on the month grid sits: a category (row heading), a month (column heading), or both (one amount). */
+export interface CommentPlace { categoryId: string | null; month: string | null }
+export const MAX_COMMENT_LENGTH = 500;
+export interface BudgetComment extends CommentPlace { id: string; category: string | null; text: string; author: 'owner' | 'assistant'; createdAt: string }
+
 /** One account for labelling: a hand-kept one has an `id`; bank and file-imported ones are known by `name`. */
 export interface LabelledAccount { source: 'bank' | 'file' | 'manual'; id: string | null; name: string; labelId: string | null }
 
