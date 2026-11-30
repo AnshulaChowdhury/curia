@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AgentRuntime } from '../../../src/agents/runtime.js';
-import { claimsUnbackedWork, UNBACKED_CLAIM_CORRECTION, UNBACKED_CLAIM_REPLY } from '../../../src/agents/unbacked-claim.js';
+import { claimsUnbackedBudgetWork, claimsUnbackedWork, UNBACKED_CLAIM_CORRECTION, UNBACKED_CLAIM_REPLY } from '../../../src/agents/unbacked-claim.js';
 import type { LLMProvider, ToolDefinition } from '../../../src/agents/llm/provider.js';
 import type { ExecutionLayer } from '../../../src/skills/execution.js';
 import { EventBus } from '../../../src/bus/bus.js';
@@ -15,7 +15,11 @@ const text = (content: string) => ({ type: 'text' as const, content, usage, prov
 const delegate = { type: 'tool_use' as const, toolCalls: [{ id: 't1', name: 'delegate', input: { agent: 'budget', task: 'propose' } }], usage, provenance: PROVENANCE };
 const DELEGATE_DEF: ToolDefinition = { name: 'delegate', description: 'Delegate', input_schema: { type: 'object', properties: {}, required: [] } };
 
-async function turn(replies: unknown[], over: { guidance?: boolean; tools?: ToolDefinition[] } = {}) {
+// The shape of a reply sent in production with no tool run, with invented figures.
+const CARD_CLAIM = 'The budget specialist has updated your Pets category with $100/month starting in March 2031.\n\n'
+  + 'The comment includes the calculation details.\n\nYou should see an updated budget card — reply "yes" or press Apply to confirm the change.';
+
+async function turn(replies: unknown[], over: { guidance?: boolean; tools?: ToolDefinition[]; channelId?: string; liveTurn?: boolean; syntheticTurn?: boolean } = {}) {
   const logger = createLogger('error');
   const bus = new EventBus(logger);
   const sent: string[] = [];
@@ -31,7 +35,8 @@ async function turn(replies: unknown[], over: { guidance?: boolean; tools?: Tool
     skillToolDefs: over.tools ?? [DELEGATE_DEF],
   }).register();
   await bus.publish('dispatch', createAgentTask({
-    agentId: 'coordinator', conversationId: 'c', channelId: 'web', senderId: 'principal', content: 'Create these categories', parentEventId: 'p',
+    agentId: 'coordinator', conversationId: 'c', channelId: over.channelId ?? 'web', senderId: 'principal', content: 'Create these categories', parentEventId: 'p',
+    ...(over.liveTurn ? { liveTurn: true } : {}), ...(over.syntheticTurn ? { syntheticTurn: true } : {}),
     ...(over.guidance === false ? {} : { turnGuidance: ['budget-sheet-attached'] }),
   }));
   const history = await memory.getHistory('c', 'coordinator');
@@ -62,6 +67,31 @@ describe('claimsUnbackedWork', () => {
   });
 });
 
+describe('claimsUnbackedBudgetWork', () => {
+  it('catches a specialist said to have acted, a card said to be there, and a budget said to be changed', () => {
+    for (const reply of [
+      CARD_CLAIM,
+      'The budget specialist is preparing the proposal.',
+      'There is a proposal card waiting in this chat.',
+      'Press Apply to save it.',
+      'Your Pets category has been updated.',
+      "I've added a comment to your budget.",
+    ]) expect(claimsUnbackedBudgetWork(reply), reply).toBe(true);
+  });
+  it('leaves answers, questions, offers, denials and other work alone', () => {
+    for (const reply of [
+      'Shall I ask the budget specialist to propose that?',
+      'The budget specialist is the one who handles this.',
+      'The budget specialist has no way to search the web.',
+      'Nothing has changed, so there is no card to approve.',
+      'Once I ask the budget specialist you will see a proposal card.',
+      "I've sent the email to the plumber.",
+      'Your Pets category is budgeted at $100 a month.',
+      'Bring a business card to the meeting.',
+    ]) expect(claimsUnbackedBudgetWork(reply), reply).toBe(false);
+  });
+});
+
 describe('AgentRuntime holds back an unbacked claim (ADR-068)', () => {
   it('makes the model delegate, and sends only the reply that follows', async () => {
     const { sent, chat, invoke, history } = await turn([text(CLAIM), delegate, text('Proposed: please check the card.')]);
@@ -86,7 +116,34 @@ describe('AgentRuntime holds back an unbacked claim (ADR-068)', () => {
     expect(chat).toHaveBeenCalledTimes(2);
   });
 
-  it('checks only turns with a budget sheet attached, where the model can delegate', async () => {
+  it('holds back a false budget card in the owner\'s web chat, with no sheet attached', async () => {
+    const { sent, chat, invoke } = await turn([text(CARD_CLAIM), delegate, text('Proposed: please check the card.')], { guidance: false, liveTurn: true });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(['Proposed: please check the card.']);
+    expect(chat.mock.calls.map(c => c[0].toolChoice)).toEqual([undefined, 'delegate', undefined]);
+    const again = await turn([text(CARD_CLAIM), text(CARD_CLAIM)], { guidance: false, liveTurn: true });
+    expect(again.sent).toEqual([UNBACKED_CLAIM_REPLY]);
+  });
+
+  it('checks the web chat for budget claims only', async () => {
+    const other = "I've sent the email to the plumber.";
+    const { sent, chat } = await turn([text(other)], { guidance: false, liveTurn: true });
+    expect(sent).toEqual([other]);
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves other channels, turns Curia starts, and turns that cannot delegate unchecked', async () => {
+    for (const over of [
+      { guidance: false }, { guidance: false, liveTurn: true, channelId: 'signal' }, { guidance: false, liveTurn: true, syntheticTurn: true },
+      { liveTurn: true, tools: [] as ToolDefinition[] },
+    ]) {
+      const { sent, chat } = await turn([text(CARD_CLAIM)], over);
+      expect(sent, JSON.stringify(over)).toEqual([CARD_CLAIM]);
+      expect(chat).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('checks turns with a budget sheet attached, where the model can delegate', async () => {
     for (const over of [{ guidance: false }, { tools: [] as ToolDefinition[] }]) {
       const { sent, chat } = await turn([text(CLAIM)], over);
       expect(sent).toEqual([CLAIM]);
