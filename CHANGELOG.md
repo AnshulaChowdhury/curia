@@ -20,6 +20,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 ### Changed
 
 - **Budget table** — dense ruled grid with foldable sections, plain amounts, highlighted month.
+- **Budget assistant panel** — tighter spacing and margins, with themed scrollbars.
 
 ### Fixed
 
