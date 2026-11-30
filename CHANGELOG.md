@@ -24,6 +24,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Fixed
 
+- **False budget cards** — web chat replies claiming undone budget work are held back.
 - **Categorize list** — last column clears the scrollbar; sideways scrollbar stays visible.
 - **Budget hint links** — readable in dark mode.
 - **Budget grid** — copy-forward confirmation no longer overlaps content on narrow screens.

@@ -107,3 +107,4 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [076](076-company-expense-reports-are-curias-own-records.md) | Company expense reports are derived from marked budget categories and tracked in Curia; bank rows that repay them are held from the books agent | Accepted |
 | [077](077-expense-reports-reach-quickbooks-only-when-the-owner-sends-them.md) | Expense reports reach QuickBooks as bills and bill payments, only from the owner's preview and press, searched for before sending and compared after | Accepted |
 | [078](078-the-assistant-proposes-budget-comments-and-the-owner-applies-them.md) | Budget grid comments on categories, months and amounts; the assistant may only propose them, and only the owner's console applies them | Accepted |
+| [079](079-budget-claims-in-the-owners-web-chat-are-checked-too.md) | Every owner web chat turn is checked for budget claims no delegation backs, with ADR-068's remedy | Accepted |

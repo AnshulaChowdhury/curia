@@ -108,7 +108,7 @@ import {
   seedAlreadyDelivered,
   type DelegationFailureInfo,
 } from './delegation-guard.js';
-import { claimsUnbackedWork, UNBACKED_CLAIM_CORRECTION, UNBACKED_CLAIM_REPLY } from './unbacked-claim.js';
+import { claimsUnbackedBudgetWork, claimsUnbackedWork, UNBACKED_CLAIM_CORRECTION, UNBACKED_CLAIM_REPLY } from './unbacked-claim.js';
 import {
   delegationOriginAgentId,
   delegationOriginConversationId,
@@ -905,9 +905,14 @@ export class AgentRuntime {
     // Accumulate skill names across all tool-use turns so we can report them
     // on the agent.response event for audit and monitoring.
     const skillsCalled: string[] = [];
-    // Turns whose reply is checked against what actually ran: those that can ask for budget changes (ADR-068).
-    const checksClaims = turnGuidanceKeys.includes('budget-sheet-attached')
-      && (workingToolDefs?.some(t => t.name === 'delegate') ?? false);
+    // Turns whose reply is checked against what actually ran, where the model can delegate: a turn with a budget sheet
+    // attached, for any claim of work (ADR-068); any other message the owner types in the web chat, for claims about the
+    // budget (ADR-079). A turn Curia starts itself, such as a late specialist result, is not checked.
+    const canDelegate = workingToolDefs?.some(t => t.name === 'delegate') ?? false;
+    const ownerWebTurn = taskEvent.payload.channelId === 'web' && taskEvent.payload.liveTurn === true && !taskEvent.payload.syntheticTurn;
+    const unbackedClaim = !canDelegate ? undefined
+      : turnGuidanceKeys.includes('budget-sheet-attached') ? claimsUnbackedWork
+        : ownerWebTurn ? claimsUnbackedBudgetWork : undefined;
     // Successful calls that sent a message or calendar notification (#2055).
     const sends: string[] = [];
     // Skills that returned success:false — surfaced to the scheduler as
@@ -1787,7 +1792,7 @@ export class AgentRuntime {
         return framed;
       };
 
-      // A reply saying work was delegated or done, when the specialist was never called, is not sent (ADR-068).
+      // A reply saying work was delegated or done, when the specialist was never called, is not sent (ADR-068, ADR-079).
       let claimCorrected = false;
       let requiredTool: string | undefined;
 
@@ -1858,9 +1863,9 @@ export class AgentRuntime {
             const drained = await drainInjected(drainPoint);
             for (const message of drained) workingMessages.push(message);
           },
-          ...(checksClaims || (laned && lanes) ? {
+          ...(unbackedClaim || (laned && lanes) ? {
             beforeFinish: async ({ finalText }): Promise<{ action: 'finish' } | { action: 'continue'; append: Message[] }> => {
-              if (checksClaims && !claimCorrected && !skillsCalled.includes('delegate') && claimsUnbackedWork(finalText)
+              if (unbackedClaim && !claimCorrected && !skillsCalled.includes('delegate') && unbackedClaim(finalText)
                 && budget.turnsUsed + 1 < budget.maxTurns) {
                 claimCorrected = true;
                 requiredTool = 'delegate';
@@ -3015,7 +3020,7 @@ export class AgentRuntime {
     }
 
     // The last check, whether or not the correction above had room to run: an unbacked claim never reaches the owner.
-    if (checksClaims && !isResponseError && !skillsCalled.includes('delegate') && claimsUnbackedWork(responseContent)) {
+    if (unbackedClaim && !isResponseError && !skillsCalled.includes('delegate') && unbackedClaim(responseContent)) {
       logger.error({ agentId, conversationId }, 'Reply still claimed work no tool did — replaced with the truth');
       responseContent = UNBACKED_CLAIM_REPLY;
     }
