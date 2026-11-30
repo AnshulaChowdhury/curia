@@ -39,13 +39,48 @@ function show(props: Partial<Parameters<typeof PlanGrid>[0]> = {}) {
 }
 const monthName = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)).toLocaleDateString(undefined, { year: 'numeric', month: 'long', timeZone: 'UTC' });
 
+const shortMonth = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)).toLocaleDateString(undefined, { year: 'numeric', month: 'short', timeZone: 'UTC' });
+
 describe('PlanGrid', () => {
+  it('shows amounts plainly in their boxes, and saves one typed with or without commas', () => {
+    const { host, onSet } = show();
+    const box = host.querySelector<HTMLInputElement>(`input[aria-label="Rent, ${monthName('2031-03')}"]`)!;
+    expect(box.value).toBe('2,000');
+    const leave = (value: string) => act(() => { box.focus(); box.value = value; box.blur(); });
+    leave('2000.00');
+    expect(onSet).not.toHaveBeenCalled();                                 // the same amount
+    leave('2,150.5');
+    expect(onSet).toHaveBeenCalledWith('rent', '2031-03', 215050);
+  });
+
+  it('folds a section to its total, which still counts, and offers nothing on what is folded away', () => {
+    const { host, select, button } = show();
+    select(`Rent, ${monthName('2031-03')}`);
+    expect(button(/^Copy Rent/)).toBeDefined();
+    const fold = () => host.querySelector<HTMLButtonElement>('button[aria-label$="expenses categories"]')!;
+    act(() => fold().click());
+    expect(fold().getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector(`input[aria-label="Rent, ${monthName('2031-03')}"]`)).toBeNull();
+    expect(button(/^Copy/)).toBeUndefined();
+    const row = [...host.querySelectorAll('tr')].find(tr => tr.querySelector('th')?.textContent === 'Total expenses')!;
+    expect([...row.querySelectorAll('td')].map(td => td.textContent)).toEqual(['2,000', '0', '2,100']);
+    act(() => fold().click());
+    expect(host.querySelector(`input[aria-label="Rent, ${monthName('2031-03')}"]`)).not.toBeNull();
+  });
+
+  it('shows the type and label pickers only when asked', () => {
+    const { host, click } = show();
+    expect(host.querySelector('table')!.classList.contains('is-editing')).toBe(false);
+    click('Edit types and labels');
+    expect(host.querySelector('table')!.classList.contains('is-editing')).toBe(true);
+  });
+
   it('marks this month and shows net worth under the months, with a dash where none is projected', () => {
     const { host } = show();
     const current = host.querySelector('thead th[aria-current="date"]')!;
-    expect(current.textContent).toBe(monthName('2031-04'));
+    expect(current.textContent).toBe(shortMonth('2031-04'));
     const worth = [...host.querySelectorAll('tfoot tr')].at(-1)!;
-    expect([...worth.querySelectorAll('td')].map(td => td.textContent)).toEqual(['—', '$15,000.00', '—']);
+    expect([...worth.querySelectorAll('td')].map(td => td.textContent)).toEqual(['—', '15,000', '—']);
     expect(host.textContent).toContain('If the budget holds');
   });
 
@@ -131,15 +166,15 @@ describe('PlanGrid labels', () => {
     expect(names(host)).toEqual(['Pay', 'Rent', 'Fun']);
     click('Joint');
     expect(names(host)).toEqual(['Rent']);
-    expect(cells(host, 'Total expenses')).toEqual(['$2,000.00', '$0.00', '$2,100.00']);
-    expect(cells(host, 'Left over')).toEqual(['-$2,000.00', '$0.00', '-$2,100.00']);
+    expect(cells(host, 'Total expenses')).toEqual(['2,000', '0', '2,100']);
+    expect(cells(host, 'Left over')).toEqual(['-2,000', '0', '-2,100']);
     // April is the one month projected.
-    expect(cells(host, 'Income less expenses')).toEqual(['—', '$0.00', '—']);
+    expect(cells(host, 'Income less expenses')).toEqual(['—', '0', '—']);
     expect(host.textContent).not.toContain('Net worth at month end');
     expect(host.textContent).not.toContain('Net worth today');
     click('Mine');                                                         // either label
     expect(names(host)).toEqual(['Pay', 'Rent']);
-    expect(cells(host, 'Income less expenses')).toEqual(['—', '$5,000.00', '—']);
+    expect(cells(host, 'Income less expenses')).toEqual(['—', '5,000', '—']);
     click('All');
     expect(names(host)).toEqual(['Pay', 'Rent', 'Fun']);
     expect(host.textContent).toContain('Net worth at month end');

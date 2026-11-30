@@ -29,12 +29,13 @@ export function NetWorthNote({ projection, asBudgeted = false }: {
 }
 
 /** Table rows under the categories, lined up with the month columns. A month that is not projected shows a dash. */
-export function netWorthRows(projection: Projection | null, months: string[]) {
+export function netWorthRows(projection: Projection | null, months: string[], format: (cents: number) => string = formatCents,
+  columnClass: (month: string) => string = () => '') {
   if (!projection || projection.months.length === 0) return null;
   const at = new Map(projection.months.map(m => [m.month, m]));
   const known = projection.today !== null;
   const cell = (month: string, cents: number | null | undefined) => (
-    <td key={month} className="bud-right">{cents === null || cents === undefined ? '—' : formatCents(cents)}</td>
+    <td key={month} className={`bud-right${columnClass(month)}`}>{cents === null || cents === undefined ? '—' : format(cents)}</td>
   );
   return (
     <tfoot>

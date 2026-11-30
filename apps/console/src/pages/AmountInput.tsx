@@ -3,13 +3,15 @@
 import { useState } from 'react';
 import { centsToDollarInput, parseDollarsToCents } from './budget-utils.js';
 
-export function AmountInput({ label, cents, placeholder, onSet, onBad }: {
+export function AmountInput({ label, cents, placeholder, format = centsToDollarInput, onSet, onBad }: {
   label: string; cents: number | null; placeholder?: string;
+  /** How a saved amount is shown in the box. Must be something parseDollarsToCents reads. */
+  format?: (cents: number) => string;
   onSet: (cents: number | null) => void;
   /** Told when the box starts or stops holding something unreadable. */
   onBad?: (bad: boolean) => void;
 }) {
-  const shown = cents === null ? '' : centsToDollarInput(cents);
+  const shown = cents === null ? '' : format(cents);
   const [bad, setBad] = useState(false);
   const mark = (next: boolean) => { if (next !== bad) { setBad(next); onBad?.(next); } };
   function commit(input: HTMLInputElement) {

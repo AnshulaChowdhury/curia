@@ -1,11 +1,12 @@
-// The whole budget month by month: a row per category, grouped into income, expenses and savings, a column per month,
-// with net worth underneath if the budget holds. Category names and month headings stay put while it scrolls. Each
+// The whole budget month by month as a dense table: a column per month and, for income, expenses and savings, a total row
+// that heads its categories and folds them away. Net worth sits underneath if the budget holds. Category names and month
+// headings stay put while it scrolls. Each
 // amount saves as it is edited (empty goes back to the category's usual monthly amount), and the selected one can be
 // copied to every later month. Category names, month headings and amounts can carry comments. Filtered to some labels,
 // it shows and adds up only their categories.
 
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { formatCents, formatMonth, KIND_LABEL, MAX_GRID_MONTHS, type BudgetComment, type BudgetLabel, type BudgetPlan, type CategoryKind, type CommentPlace, type FullPlan } from './budget-utils.js';
+import { useEffect, useRef, useState } from 'react';
+import { formatAmount, formatCents, formatMonth, formatMonthShort, KIND_LABEL, MAX_GRID_MONTHS, type BudgetComment, type BudgetLabel, type BudgetPlan, type CategoryKind, type CommentPlace, type FullPlan } from './budget-utils.js';
 import { CommentButton, CommentDialog, commentsAt, placeName } from './BudgetComments.js';
 import { LabelSelect } from './LabelSelect.js';
 import { AmountInput } from './AmountInput.js';
@@ -73,13 +74,13 @@ function LabelFilter({ labels, chosen, onChange }: { labels: BudgetLabel[]; chos
 }
 
 /** Income less expenses under a filtered grid, for the months a projection covers. Savings are money kept. */
-function filteredFooter(categories: BudgetPlan['categories'], months: string[], future: (month: string) => boolean) {
+function filteredFooter(categories: BudgetPlan['categories'], months: string[], future: (month: string) => boolean, column: (month: string) => string) {
   const sum = (kind: CategoryKind, at: number) => total(categories.filter(c => c.kind === kind), at);
   return (
     <tfoot>
       <tr>
         <th scope="row">Income less expenses</th>
-        {months.map((m, i) => <td key={m} className="bud-right">{future(m) ? formatCents(sum('income', i) - sum('expense', i)) : '—'}</td>)}
+        {months.map((m, i) => <td key={m} className={`bud-right${column(m)}`}>{future(m) ? formatAmount(sum('income', i) - sum('expense', i)) : '—'}</td>)}
       </tr>
     </tfoot>
   );
@@ -105,6 +106,10 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
   onDeleteComment?: (id: string) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<Selected | null>(null);
+  /** Sections folded away to their total row. */
+  const [folded, setFolded] = useState<CategoryKind[]>([]);
+  /** Whether each category shows the pickers for its type and label. */
+  const [editing, setEditing] = useState(false);
   /** The place whose comments are open. */
   const [commenting, setCommenting] = useState<CommentPlace | null>(null);
   const [wanted, setWanted] = useState<string[]>([]);
@@ -129,7 +134,13 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
     const count = commentsAt(comments!, place).length;
     return heading || count > 0 ? <CommentButton name={names(place)} count={count} onOpen={() => setCommenting(place)} /> : null;
   };
-  const chosenCell = selected && categories.some(c => c.categoryId === selected.categoryId) && plan.months.includes(selected.month) ? selected : null;
+  // Nothing folded away is copied into or commented on from the buttons above the table.
+  const inSight = categories.filter(c => !folded.includes(c.kind));
+  const chosenCell = selected && inSight.some(c => c.categoryId === selected.categoryId) && plan.months.includes(selected.month) ? selected : null;
+  const column = (m: string) => (current === undefined || m > current ? '' : m === current ? ' is-current' : ' is-past');
+  const figures = (cents: (index: number) => number) => plan.months.map((m, i) => <td key={m} className={`bud-right${column(m)}`}>{formatAmount(cents(i))}</td>);
+  const gap = <tr className="bud-plan-gap" aria-hidden="true"><td colSpan={plan.months.length + 1} /></tr>;
+  const editable = Boolean(onType || (onLabel && labels.length > 0));
 
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
@@ -152,10 +163,18 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
     <section className="dash-card" aria-labelledby="bud-plan-h">
       <div className="dash-card-head">
         <h2 id="bud-plan-h" className="dash-card-title">Budget by month</h2>
-        {onAddMonths && plan.categories.length > 0 && (
-          <div className="bud-actions">
-            <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(1)}>Add a month</button>
-            <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(12)}>Add a year</button>
+        {plan.categories.length > 0 && (editable || onAddMonths) && (
+          <div className="bud-plan-tools">
+            {editable && (
+              <button type="button" className={`btn btn-sm ${editing ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={editing}
+                onClick={() => setEditing(e => !e)}>Edit types and labels</button>
+            )}
+            {onAddMonths && (
+              <>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(1)}>Add a month</button>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={count >= MAX_GRID_MONTHS} onClick={() => onAddMonths(12)}>Add a year</button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -168,7 +187,7 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
             : <NetWorthNote projection={projection} asBudgeted />}
           {comments === null && <p className="bud-hint" role="status">Comments could not be loaded.</p>}
           <div className="bud-selection">
-            {onFill && <FillForward plan={{ months: plan.months, categories }} selected={selected} saving={saving} onFill={onFill} />}
+            {onFill && <FillForward plan={{ months: plan.months, categories: inSight }} selected={selected} saving={saving} onFill={onFill} />}
             {/* Always there, so selecting an amount does not move the table under the pointer. */}
             {canComment && (
               <button type="button" className="btn btn-secondary btn-sm" disabled={!chosenCell} onClick={() => setCommenting(chosenCell)}
@@ -178,58 +197,74 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
               </button>
             )}
           </div>
-          <div className="bud-plan-scroll" ref={scroller}><table className="bud-table bud-plan">
+          <div className="bud-plan-scroll" ref={scroller}><table className={`bud-table bud-plan${editing ? ' is-editing' : ''}`}>
+            <caption className="bud-sr">Budget by month, in Canadian dollars</caption>
             <thead>
               <tr>
                 <th scope="col">Category</th>
                 {plan.months.map(m => (
-                  <th key={m} scope="col" className={`bud-right${m === current ? ' is-current' : ''}`} aria-current={m === current ? 'date' : undefined}>
-                    {commentButton({ categoryId: null, month: m }, true)}{formatMonth(m)}
+                  <th key={m} scope="col" className={`bud-right${column(m)}`} aria-current={m === current ? 'date' : undefined}>
+                    {commentButton({ categoryId: null, month: m }, true)}{formatMonthShort(m)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {groups.map(g => (
-                <Fragment key={g.kind}>
-                  <tr className="bud-plan-group"><th scope="rowgroup" colSpan={count + 1}><span>{KIND_LABEL[g.kind]}</span></th></tr>
-                  {g.rows.map(c => (
+            {groups.map((g, at) => {
+              const open = !folded.includes(g.kind);
+              return (
+                <tbody key={g.kind}>
+                  {at > 0 && gap}
+                  <tr className="bud-plan-total">
+                    <th scope="row">
+                      <button type="button" className="bud-plan-fold" aria-expanded={open}
+                        aria-label={`${open ? 'Hide' : 'Show'} ${KIND_LABEL[g.kind].toLowerCase()} categories`}
+                        onClick={() => setFolded(f => (open ? [...f, g.kind] : f.filter(k => k !== g.kind)))}>
+                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d={open ? 'M1 3h8L5 8z' : 'M3 1l5 4-5 4z'} fill="currentColor" /></svg>
+                      </button>
+                      Total {KIND_LABEL[g.kind].toLowerCase()}
+                    </th>
+                    {figures(i => total(g.rows, i))}
+                  </tr>
+                  {open && g.rows.map(c => (
                     <tr key={c.categoryId}>
                       <th scope="row" className="bud-name">
                         {c.name}{commentButton({ categoryId: c.categoryId, month: null }, true)}
-                        {onType && (
-                          <select className="chat-proposal-type" value={c.kind} aria-label={`Type of ${c.name}`}
-                            onChange={e => onType(c.categoryId, e.target.value as CategoryKind)}>
-                            {ORDER.map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-                          </select>
-                        )}
-                        {onLabel && labels.length > 0 && (
-                          <LabelSelect className="chat-proposal-type" labels={labels} value={c.labelId ?? null} name={`Label of ${c.name}`}
-                            onChange={labelId => onLabel(c.categoryId, labelId)} />
+                        {editable && (
+                          <span className="bud-plan-pickers">
+                            {onType && (
+                              <select className="chat-proposal-type" value={c.kind} aria-label={`Type of ${c.name}`}
+                                onChange={e => onType(c.categoryId, e.target.value as CategoryKind)}>
+                                {ORDER.map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                              </select>
+                            )}
+                            {onLabel && labels.length > 0 && (
+                              <LabelSelect className="chat-proposal-type" labels={labels} value={c.labelId ?? null} name={`Label of ${c.name}`}
+                                onChange={labelId => onLabel(c.categoryId, labelId)} />
+                            )}
+                          </span>
                         )}
                       </th>
                       {plan.months.map((m, i) => (
-                        <td key={m} className="bud-right" onFocus={() => setSelected({ categoryId: c.categoryId, month: m })}>
+                        <td key={m} className={`bud-right bud-plan-cell${column(m)}`} onFocus={() => setSelected({ categoryId: c.categoryId, month: m })}>
                           {commentButton({ categoryId: c.categoryId, month: m }, false)}
-                          <AmountInput label={`${c.name}, ${formatMonth(m)}`} cents={c.amounts[i]?.cents ?? null} onSet={cents => onSet(c.categoryId, m, cents)} />
+                          <AmountInput label={`${c.name}, ${formatMonth(m)}`} cents={c.amounts[i]?.cents ?? null} format={formatAmount} onSet={cents => onSet(c.categoryId, m, cents)} />
                         </td>
                       ))}
                     </tr>
                   ))}
-                  <tr className="bud-plan-total">
-                    <th scope="row">Total {KIND_LABEL[g.kind].toLowerCase()}</th>
-                    {plan.months.map((m, i) => <td key={m} className="bud-right">{formatCents(total(g.rows, i))}</td>)}
-                  </tr>
-                </Fragment>
-              ))}
-              {showLeftOver && (
+                </tbody>
+              );
+            })}
+            {showLeftOver && (
+              <tbody>
+                {gap}
                 <tr className="bud-plan-total">
                   <th scope="row">Left over</th>
-                  {plan.months.map((m, i) => <td key={m} className="bud-right">{formatCents(total(income, i) - total(out, i))}</td>)}
+                  {figures(i => total(income, i) - total(out, i))}
                 </tr>
-              )}
-            </tbody>
-            {filtered ? filteredFooter(categories, plan.months, future) : netWorthRows(projection, plan.months)}
+              </tbody>
+            )}
+            {filtered ? filteredFooter(categories, plan.months, future, column) : netWorthRows(projection, plan.months, formatAmount, column)}
           </table></div>
         </>
       )}
