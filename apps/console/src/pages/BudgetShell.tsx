@@ -6,9 +6,10 @@ import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
 import type { BudgetLoad } from './budget-data.js';
 
-const TABS: Array<{ to: '/budget' | '/budget/budgets' | '/budget/categorize' | '/budget/rules'; label: string }> = [
+const TABS: Array<{ to: '/budget' | '/budget/budgets' | '/budget/categories' | '/budget/categorize' | '/budget/rules'; label: string }> = [
   { to: '/budget', label: 'Overview' },
   { to: '/budget/budgets', label: 'Budgets' },
+  { to: '/budget/categories', label: 'Categories' },
   { to: '/budget/categorize', label: 'Categorize' },
   { to: '/budget/rules', label: 'Rules' },
 ];

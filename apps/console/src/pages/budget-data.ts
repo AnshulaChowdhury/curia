@@ -25,6 +25,13 @@ export interface ReviewData {
   transfers?: { accounts: string[]; suggestions: TransferSuggestion[] };
 }
 
+export interface CategoriesData {
+  /** Archived ones too. */
+  categories: BudgetCategory[];
+  /** Empty when they could not be read, which costs only the picker. */
+  labels: BudgetLabel[];
+}
+
 export interface BudgetsData {
   categories: BudgetCategory[];
   /** The owner's labels; empty when they could not be read, which costs only the pickers and the filter. */
@@ -82,7 +89,7 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
     }
   }
 
-  // Archived ones too: the Budgets page lists them, and the review list has to name one a transaction still points at.
+  // Archived ones too: the Categories page lists them, and the review list has to name one a transaction still points at.
   const categories = async () => (await call<{ categories: BudgetCategory[] }>('/api/budget/categories?archived=1')).categories;
 
   const labels = async () => (await call<{ labels?: BudgetLabel[] }>('/api/budget/labels')).labels ?? [];
@@ -109,6 +116,13 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
     async setCategoryLabel(id: string, labelId: string | null): Promise<void> {
       await call(`/api/budget/categories/${encodeURIComponent(id)}/label`, 'PUT', { labelId });
     },
+    loadCategories: () => load<CategoriesData>(async () => {
+      const [cats, owned] = await Promise.all([
+        categories(),
+        labels().catch(err => { console.error('budget labels failed to load', err); return []; }),
+      ]);
+      return { categories: cats, labels: owned };
+    }),
     /**
      * The whole budget for the Budgets tab. The grid always includes the `current` month and runs on to `through` when
      * later months have been asked for.

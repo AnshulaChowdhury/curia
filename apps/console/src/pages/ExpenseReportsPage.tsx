@@ -56,7 +56,7 @@ function Setup({ page, lists, busy, onSettings, onVendor }: {
       </form>
       <p className="bud-hint">
         Which categories count, and their QuickBooks Location, Class, account and tax code, are set on{' '}
-        <Link to="/budget/budgets">Household Budget, Budgets</Link>. Changing the setup regroups drafts only.
+        <Link to="/budget/categories">Household Budget, Categories</Link>. Changing the setup regroups drafts only.
       </p>
       <h3 className="exp-sub">Who is paid, by account label</h3>
       {lists && !lists.connected && <p className="bud-error" role="alert">{lists.message}</p>}
@@ -88,7 +88,7 @@ function Attention({ page }: { page: ExpenseOverview }) {
         {noLocation.map(c => (
           <li key={c.categoryId}>
             <b>{c.name}</b> has no Location, so {count(c.transactions)} in it {c.transactions === 1 ? 'is' : 'are'} on no report.{' '}
-            <Link to="/budget/budgets">Set it on Budgets</Link>.
+            <Link to="/budget/categories">Set it on Categories</Link>.
           </li>
         ))}
         {unlabelled.map(a => (

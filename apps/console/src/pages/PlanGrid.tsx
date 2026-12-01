@@ -214,7 +214,7 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
       </div>
       {plan.truncated && <p className="bud-hint" role="status">The budget is longer than this page shows: {formatMonth(plan.months[0]!)} to {formatMonth(plan.months[count - 1]!)} is shown.</p>}
       {plan.categories.length > 0 && labels.length > 0 && <LabelFilter labels={labels} chosen={chosen} onChange={setWanted} />}
-      {plan.categories.length === 0 ? <p className="bud-hint">No categories yet. Add one below, or attach your budget in Chat and ask for categories.</p>
+      {plan.categories.length === 0 ? <p className="bud-hint">No categories yet. Add one on the <a href="/budget/categories">Categories</a> tab, or attach your budget in Chat and ask for categories.</p>
         : groups.length === 0 ? <p className="bud-hint" role="status">No categories have {chosen.length === 1 ? 'that label' : 'those labels'}. Press All, then label some.</p> : (
         <>
           {filtered ? <p className="bud-hint" role="status">Totals count only the labelled categories shown. Net worth is projected for the whole budget only.</p>
