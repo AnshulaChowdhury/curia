@@ -175,7 +175,7 @@ export default function BudgetsPage() {
                 </select>
               </label>
               <label className="bud-field">
-                <span>Usual monthly amount (CAD)</span>
+                <span>Usual monthly amount (CAD, optional)</span>
                 <input
                   className="bud-input"
                   type="text"
