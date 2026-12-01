@@ -16,16 +16,19 @@ bus event types) are noted explicitly even in the `0.x` range.
 ### Added
 
 - **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
+- **Proposal categories** — put proposed amounts or comments on another category before applying.
 - **Budget comments** — on categories, months and amounts; assistant comments need your approval.
 
 ### Changed
 
+- **Budget proposals** — the Budgets page shows them only in the assistant panel.
 - **Budget table** — dense ruled grid with foldable sections, plain amounts, highlighted month.
 - **Budget assistant panel** — tighter spacing and margins, with themed scrollbars.
 - **Usual monthly amount** — optional when adding or editing a budget category.
 
 ### Fixed
 
+- **New category comments** — can now be proposed together with the category.
 - **False budget cards** — web chat replies claiming undone budget work are held back.
 - **Expense payments** — ask before paying anything QuickBooks may already hold.
 - **Categorize list** — last column clears the scrollbar; sideways scrollbar stays visible.

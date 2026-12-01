@@ -1,12 +1,15 @@
 // proposal-store.ts — budget changes proposed in a chat and applied only when the owner approves them (ADR-067).
 //
 // The assistant can do one thing here: write a proposal. Applying one is called only by the owner's signed-in console,
-// so no agent can change the budget. The owner may edit a waiting proposal's amounts before applying it. A proposal
-// records how each category stood; if any of them has changed since, nothing is applied.
+// so no agent can change the budget. The owner may edit a waiting proposal's amounts before applying it, and put a
+// row's amounts on another category than the one proposed (ADR-082). A proposal records how each category stood; if any
+// of them has changed since, nothing is applied.
 
 import type { DbPool } from '../db/connection.js';
 import { BudgetError, CATEGORY_KINDS, type CategoryKind } from './budget-store.js';
 import { renameCategoryInRules } from './rule-store.js';
+import { moveAwaitedComments } from './comment-store.js';
+import { isUuid } from '../util/uuid.js';
 import type { Projection } from './projection.js';
 
 export const MAX_PROPOSED_CATEGORIES = 100;
@@ -24,7 +27,12 @@ export interface ProposedRow {
   previousKind?: CategoryKind;
   /** `cents` null: set nothing for that month (the owner cleared it). `was` is what the month had when proposed. */
   amounts: Array<{ month: string; cents: number | null; was: number | null }>;
+  /** The row as the assistant proposed it, kept while the owner has its amounts on another category. */
+  proposed?: Omit<ProposedRow, 'proposed'>;
 }
+
+/** A category the owner may put a row's amounts on. */
+export interface CategoryChoice { id: string; name: string }
 
 export interface Proposal { id: string; rows: ProposedRow[]; createdAt: string; expiresAt: string }
 
@@ -84,6 +92,22 @@ async function amountsNow(db: Queryable, category: CurrentRow, months: string[])
     'SELECT month, cents FROM budget_month_amounts WHERE category_id = $1 AND month = ANY($2::text[])', [category.id, months]);
   const own = new Map(rows.map(r => [r.month, r.cents]));
   return new Map(months.map(m => [m, own.get(m) ?? category.monthly_cents]));
+}
+
+const changed = (name: string) => new BudgetError(`"${name}" has changed since this was proposed. Ask for a new proposal.`, 'conflict');
+
+/** A row's amounts, as edited, back on the category they were proposed for. */
+async function backAsProposed(db: Queryable, row: ProposedRow, original: Omit<ProposedRow, 'proposed'>, open: CurrentRow[]): Promise<ProposedRow> {
+  // What a month held when proposed is kept, so a change since is still noticed. Months the owner added are read now.
+  const known = new Map(original.amounts.map(a => [a.month, a.was]));
+  const added = row.amounts.map(a => a.month).filter(m => !known.has(m));
+  let now = new Map<string, number | null>();
+  if (original.categoryId && added.length > 0) {
+    const category = open.find(c => c.id === original.categoryId);
+    if (!category) throw changed(original.renameFrom ?? original.name);
+    now = await amountsNow(db, category, added);
+  }
+  return { ...original, amounts: row.amounts.map(a => ({ month: a.month, cents: a.cents, was: known.has(a.month) ? known.get(a.month)! : now.get(a.month) ?? null })) };
 }
 
 /** All the assistant may do with proposals: make one, and see where it would take net worth. It cannot apply one. */
@@ -147,6 +171,40 @@ export class ProposalStore {
     return r ? { id: r.id, rows: r.changes, createdAt: r.created_at.toISOString(), expiresAt: r.expires_at.toISOString() } : null;
   }
 
+  /** Every open category, by name, for the owner to choose from. */
+  async categoryChoices(): Promise<CategoryChoice[]> {
+    return [...(await openCategories(this.pool)).values()].map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The owner's choice of which category a waiting row's amounts go on: another open one, or null for the one proposed.
+   * The amounts, as edited, go with it. A category chosen keeps its name and type. Changes no budget.
+   */
+  async setCategory(id: string, conversationId: string, name: unknown, categoryId: unknown): Promise<Proposal> {
+    if (typeof name !== 'string' || !(categoryId === null || isUuid(categoryId))) throw new BudgetError('Name a row, and a category id or null');
+    return this.edit(id, conversationId, name, async (row, db, rows) => {
+      const original = row.proposed ?? row;
+      const open = [...(await openCategories(db)).values()];
+      let next: ProposedRow;
+      if (categoryId === null || categoryId === original.categoryId) {
+        if (!row.proposed) return;
+        next = await backAsProposed(db, row, row.proposed, open);
+      } else {
+        const target = open.find(c => c.id === categoryId);
+        if (!target) throw new BudgetError('No such open category', 'not_found');
+        if (row.amounts.length === 0) throw new BudgetError(`"${row.name}" proposes no amounts to move`);
+        const was = await amountsNow(db, target, row.amounts.map(a => a.month));
+        next = {
+          action: 'update', name: target.name, kind: target.kind, previousKind: target.kind, categoryId: target.id,
+          amounts: row.amounts.map(a => ({ month: a.month, cents: a.cents, was: was.get(a.month) ?? null })), proposed: original,
+        };
+      }
+      const clash = rows.some(o => o !== row && (o.name.toLowerCase() === next.name.toLowerCase() || (next.categoryId !== null && o.categoryId === next.categoryId)));
+      if (clash) throw new BudgetError(`"${next.name}" already has its own row in this proposal`, 'conflict');
+      rows[rows.indexOf(row)] = next;
+    });
+  }
+
   /** The owner's edit of one amount in the waiting proposal; null clears it. Changes no budget. */
   async setAmount(id: string, conversationId: string, name: unknown, month: unknown, cents: unknown): Promise<Proposal> {
     if (typeof name !== 'string' || typeof month !== 'string' || !MONTH.test(month)) throw new BudgetError('Name a category and a month (YYYY-MM)');
@@ -161,7 +219,7 @@ export class ProposalStore {
       let was: number | null = null;
       if (row.categoryId) {
         const now = (await openCategories(db)).get((row.renameFrom ?? row.name).toLowerCase());
-        if (!now || now.id !== row.categoryId) throw new BudgetError(`"${row.name}" has changed since this was proposed. Ask for a new proposal.`, 'conflict');
+        if (!now || now.id !== row.categoryId) throw changed(row.name);
         was = (await amountsNow(db, now, [month])).get(month) ?? null;
       }
       row.amounts.push({ month, cents, was });
@@ -170,7 +228,7 @@ export class ProposalStore {
   }
 
   /** Changes one row of the waiting proposal, which stays locked while it is changed. */
-  private async edit(id: string, conversationId: string, name: string, change: (row: ProposedRow, db: Queryable) => Promise<void>): Promise<Proposal> {
+  private async edit(id: string, conversationId: string, name: string, change: (row: ProposedRow, db: Queryable, rows: ProposedRow[]) => Promise<void>): Promise<Proposal> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -181,7 +239,7 @@ export class ProposalStore {
       if (!proposal) throw new BudgetError('That proposal is no longer waiting', 'conflict');
       const row = proposal.changes.find(r => r.name === name);
       if (!row || row.action === 'archive') throw new BudgetError('That proposal has nothing to edit for that category', 'not_found');
-      await change(row, client);
+      await change(row, client, proposal.changes);
       await client.query('UPDATE budget_proposals SET changes = $2 WHERE id = $1', [id, JSON.stringify(proposal.changes)]);
       await client.query('COMMIT');
       return { id, rows: proposal.changes, createdAt: proposal.created_at.toISOString(), expiresAt: proposal.expires_at.toISOString() };
@@ -246,6 +304,12 @@ export class ProposalStore {
           await client.query(
             `INSERT INTO budget_month_amounts (category_id, month, cents) VALUES ($1, $2, $3)
              ON CONFLICT (category_id, month) DO UPDATE SET cents = EXCLUDED.cents`, [categoryId, a.month, a.cents]);
+        }
+      }
+      // Comments waiting for a category the owner chose not to create, or to rename to, go where its amounts went.
+      for (const { proposed, name, categoryId } of rows) {
+        if (proposed && categoryId && (proposed.action === 'create' || proposed.renameFrom)) {
+          await moveAwaitedComments(client, conversationId, proposed.name, { categoryId, category: name });
         }
       }
       await client.query(`UPDATE budget_proposals SET status = 'applied', decided_at = now() WHERE id = $1`, [id]);

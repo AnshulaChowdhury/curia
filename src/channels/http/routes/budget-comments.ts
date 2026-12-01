@@ -3,7 +3,10 @@
 //   GET    /api/budget/comments                          — every comment on a month or an open category
 //   POST   /api/budget/comments                          — {categoryId?, month?, text}: the owner's comment
 //   DELETE /api/budget/comments/:id                      — delete one
-//   GET    /api/budget/comment-proposals?conversationId= — the proposal waiting in that chat, or null
+//   GET    /api/budget/comment-proposals?conversationId= — the proposal waiting in that chat, or null, and the
+//                                                          categories its comments can be put on
+//   PATCH  /api/budget/comment-proposals/:id             — {conversationId, index, categoryId}: put one comment on that
+//                                                          category (null: the one proposed)
 //   POST   /api/budget/comment-proposals/:id/apply       — {conversationId}: add every comment, or none
 //   POST   /api/budget/comment-proposals/:id/discard     — {conversationId}: drop it
 //
@@ -19,7 +22,7 @@ import { isUuid } from '../../../util/uuid.js';
 
 export interface BudgetCommentRouteOptions {
   logger: Logger;
-  comments: Pick<CommentStore, 'list' | 'add' | 'remove' | 'pending' | 'apply' | 'discard'>;
+  comments: Pick<CommentStore, 'list' | 'add' | 'remove' | 'pending' | 'apply' | 'discard' | 'setCategory' | 'categoryChoices'>;
   webAppBootstrapSecret: string | undefined;
   sessions: SessionStore;
 }
@@ -35,6 +38,13 @@ export async function budgetCommentRoutes(app: FastifyInstance, options: BudgetC
     }
     logger.error({ err }, 'budget comments: call failed');
     return reply.status(500).send({ error: 'Internal error' });
+  };
+
+  // The card still works without the other categories, so a failure there costs only the choice.
+  const shown = async <T>(proposal: T | null) => {
+    if (!proposal) return { proposal: null, categories: [] };
+    const categories = await comments.categoryChoices().catch((err: unknown) => { logger.error({ err }, 'budget comments: categories failed'); return []; });
+    return { proposal, categories };
   };
 
   app.get('/api/budget/comments', RATE, async (request, reply) => {
@@ -72,7 +82,18 @@ export async function budgetCommentRoutes(app: FastifyInstance, options: BudgetC
     const id = request.query.conversationId;
     if (!isConversationId(id)) return reply.status(400).send({ error: 'conversationId is required' });
     try {
-      return noStore(reply).send({ proposal: await comments.pending(id) });
+      return noStore(reply).send(await shown(await comments.pending(id)));
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> | undefined }>('/api/budget/comment-proposals/:id', RATE, async (request, reply) => {
+    if (!owner(request, reply)) return reply;
+    const { conversationId, index, categoryId } = request.body ?? {};
+    if (!isUuid(request.params.id) || !isConversationId(conversationId)) return reply.status(400).send({ error: 'A proposal id and conversationId are required' });
+    try {
+      return noStore(reply).send(await shown(await comments.setCategory(request.params.id, conversationId, index, categoryId)));
     } catch (err) {
       return fail(reply, err);
     }

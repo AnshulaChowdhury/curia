@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The assistant on the Budgets page, used as a person uses it: reading a proposal above the grid, approving it, and
+// The assistant on the Budgets page, used as a person uses it: reading a proposal in its panel, approving it, and
 // editing a figure it also changes.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, type ReactElement } from 'react';
@@ -16,13 +16,15 @@ const chat = vi.hoisted(() => ({
   budget: vi.fn(async (): Promise<unknown> => ({ proposal: null, projection: null })), apply: vi.fn(async () => ({ created: 0, updated: 1, archived: 0 })),
   rules: vi.fn(async (): Promise<unknown> => null),
   comments: vi.fn(async (): Promise<unknown> => null), addComments: vi.fn(async () => ({ added: 1 })),
+  setCategory: vi.fn(async (): Promise<unknown> => ({ proposal: null, projection: null })),
+  moveComment: vi.fn(async (): Promise<unknown> => ({ proposal: null, categories: [] })),
 }));
 vi.mock('./useChatSession.js', () => ({
   useChatSession: () => ({ messages: [], sending: false, work: chat.work, hasMore: false, loadingHistory: false, send: chat.send, loadMore: async () => {}, conversationId: 'chat-1', ready: true, ensureConversationId: () => 'chat-1' }),
 }));
 vi.mock('./proposal-client.js', async original => ({
   ...(await original<typeof import('./proposal-client.js')>()),
-  proposalClient: { pending: chat.budget, apply: chat.apply, discard: vi.fn(), setAmount: vi.fn(), setType: vi.fn() },
+  proposalClient: { pending: chat.budget, apply: chat.apply, discard: vi.fn(), setAmount: vi.fn(), setType: vi.fn(), setCategory: chat.setCategory },
 }));
 vi.mock('./rule-proposal-client.js', async original => ({
   ...(await original<typeof import('./rule-proposal-client.js')>()),
@@ -30,7 +32,10 @@ vi.mock('./rule-proposal-client.js', async original => ({
 }));
 vi.mock('./comment-proposal-client.js', async original => ({
   ...(await original<typeof import('./comment-proposal-client.js')>()),
-  commentProposalClient: { pending: chat.comments, apply: chat.addComments, discard: vi.fn() },
+  commentProposalClient: {
+    pending: async () => ({ proposal: await chat.comments(), categories: [{ id: 'r', name: 'Rent' }, { id: 'h', name: 'Home' }] }),
+    setCategory: chat.moveComment, apply: chat.addComments, discard: vi.fn(),
+  },
 }));
 
 const plan = (rent: number | null): BudgetPlan => ({
@@ -64,13 +69,38 @@ async function show(over: { rent?: number | null; saving?: boolean } = {}) {
 }
 
 describe('BudgetsAssistant', () => {
-  it('shows a proposal above the page, outside the chat panel, with the page below it', async () => {
+  it('shows a proposal once, in the chat panel and not on the page', async () => {
     const { host } = await show();
-    const card = host.querySelector('.chat-proposal')!;
-    expect(card.textContent).toContain('Proposed budget changes: 1');
-    expect(card.closest('aside')).toBeNull();
-    expect(card.compareDocumentPosition(host.querySelector('#grid')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(host.querySelector('aside[aria-label="Budget assistant"]')).not.toBeNull();
+    const cards = host.querySelectorAll('.chat-proposal');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.textContent).toContain('Proposed budget changes: 1');
+    expect(cards[0]!.closest('aside[aria-label="Budget assistant"]')).not.toBeNull();
+    expect(host.querySelector('.bud-rules-main .chat-proposal')).toBeNull();
+  });
+
+  it('puts a row on the category the owner picks', async () => {
+    chat.budget.mockImplementation(async () => ({ proposal, projection: null, categories: [{ id: 'h', name: 'Home' }] }));
+    const { host } = await show();
+    const pick = host.querySelector<HTMLSelectElement>('select[aria-label="Category for Rent"]')!;
+    await act(async () => { pick.value = 'h'; pick.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(chat.setCategory).toHaveBeenCalledWith('p', 'chat-1', 'Rent', 'h');
+  });
+
+  it('holds comments for a proposed category until the budget changes are applied', async () => {
+    let created = false;
+    chat.budget.mockImplementation(async () => ({ proposal: created ? null : proposal, projection: null }));
+    chat.apply.mockImplementationOnce(async () => { created = true; return { created: 1, updated: 0, archived: 0 }; });
+    chat.comments.mockImplementation(async () => ({ id: 'n', expiresAt: '', waitingFor: created ? [] : ['Gifts'], changes: [{ categoryId: null, category: 'Gifts', month: null, text: 'Birthdays' }] }));
+    const { say, host } = await show();
+    const applyComments = () => [...host.querySelectorAll('[aria-labelledby="comment-proposal-h"] button')].find(b => b.textContent === 'Apply') as HTMLButtonElement;
+    expect(applyComments().disabled).toBe(true);
+    expect(host.textContent).toContain('Not in the budget yet: Gifts');
+    await say('yes');                                                       // only the budget changes can be applied
+    expect(chat.apply).toHaveBeenCalledTimes(1);
+    expect(chat.addComments).not.toHaveBeenCalled();
+    expect(applyComments().disabled).toBe(false);
+    await say('yes');
+    expect(chat.addComments).toHaveBeenCalledWith('n', 'chat-1');
   });
 
   it('applies on Apply or "yes", then has the budget read again', async () => {
@@ -114,6 +144,18 @@ describe('BudgetsAssistant', () => {
     expect(chat.send).toHaveBeenCalledWith('yes');
   });
 
+  it('lets the owner put a proposed comment on another category from the panel', async () => {
+    chat.budget.mockImplementation(async () => ({ proposal: null, projection: null }));
+    chat.comments.mockImplementation(async () => ({ id: 'n', expiresAt: '', changes: [{ categoryId: 'r', category: 'Rent', month: null, text: 'Goes up in May' }] }));
+    const { host } = await show();
+    const box = host.querySelector<HTMLSelectElement>('aside select[aria-label="Category for comment 1"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(box, 'h');
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(chat.moveComment).toHaveBeenCalledWith('n', 'chat-1', 0, 'h');
+  });
+
   it('shows proposed comments in the panel and adds them on "yes", then has the budget read again', async () => {
     chat.budget.mockImplementation(async () => ({ proposal: null, projection: null }));
     chat.comments.mockImplementation(async () => ({ id: 'n', expiresAt: '', changes: [{ categoryId: 'r', category: 'Rent', month: null, text: 'Goes up in May' }] }));
@@ -126,20 +168,16 @@ describe('BudgetsAssistant', () => {
     expect(host.textContent).toContain('Added 1 comment.');
   });
 
-  it('on a phone, points to a proposal the panel covers and does not take "yes" for it', async () => {
+  it('on a phone, says changes wait and shows them when the assistant is opened', async () => {
     const real = window.matchMedia;
     window.matchMedia = ((query: string) => ({ matches: query === '(max-width: 900px)' })) as never;
     try {
       const { host, click, say } = await show();
       expect(host.querySelector('aside')).toBeNull();                 // not opened where it would cover the page
-      expect(host.querySelector('.chat-proposal')).not.toBeNull();
-      await click('Ask the budget assistant');
-      expect(host.querySelector('aside')!.textContent).toContain('waiting on the page');
+      await click('Review proposed changes');
+      expect(host.querySelector('aside .chat-proposal')!.textContent).toContain('Proposed budget changes: 1');
       await say('yes');
-      expect(chat.apply).not.toHaveBeenCalled();
-      expect(chat.send).toHaveBeenCalledWith('yes');
-      await click('Show them');
-      expect(host.querySelector('aside')!.hidden).toBe(true);
+      expect(chat.apply).toHaveBeenCalledWith('p', 'chat-1');
     } finally {
       window.matchMedia = real;
     }
@@ -149,9 +187,9 @@ describe('BudgetsAssistant', () => {
     const { host, click } = await show();
     await click('Hide');
     expect(host.querySelector('aside')!.hidden).toBe(true);
-    expect(host.querySelector('.chat-proposal')).not.toBeNull();
-    await click('Ask the budget assistant');
+    await click('Review proposed changes');
     expect(host.querySelector('aside')!.hidden).toBe(false);
+    expect(host.querySelector('aside .chat-proposal')).not.toBeNull();
   });
 });
 

@@ -12,12 +12,20 @@ export interface ProposedRow {
   kind: CategoryKind;
   previousKind?: CategoryKind;
   amounts: Array<{ month: string; cents: number | null; was: number | null }>;
+  categoryId?: string | null;
+  /** The row as the assistant proposed it, while its amounts are on another category. */
+  proposed?: { action: 'create' | 'update' | 'archive'; name: string; categoryId?: string | null };
 }
+export interface CategoryChoice { id: string; name: string }
 export interface Proposal { id: string; rows: ProposedRow[]; expiresAt: string }
 export interface ProjectedMonth { month: string; incomeCents: number; expenseCents: number; changeCents: number; netWorthCents: number | null; empty: boolean }
 /** Where net worth heads if the waiting proposal is approved, worked out by the server. */
 export interface Projection { today: { netWorthCents: number; assetsCents: number; debtsCents: number } | null; leftOut: number; months: ProjectedMonth[] }
-export interface Waiting { proposal: Proposal | null; projection: Projection | null }
+export interface Waiting {
+  proposal: Proposal | null; projection: Projection | null;
+  /** The categories a row's amounts can be put on. */
+  categories?: CategoryChoice[];
+}
 export interface Applied { created: number; updated: number; archived: number }
 
 export function createProposalClient(f: Fetcher = apiFetch) {
@@ -37,6 +45,9 @@ export function createProposalClient(f: Fetcher = apiFetch) {
       call<Waiting>(one(id), { conversationId, name, month, cents }, 'PATCH'),
     setType: (id: string, conversationId: string, name: string, type: CategoryKind) =>
       call<Waiting>(one(id), { conversationId, name, type }, 'PATCH'),
+    /** Puts a row's amounts on another category; null puts them back on the one proposed. */
+    setCategory: (id: string, conversationId: string, name: string, categoryId: string | null) =>
+      call<Waiting>(one(id), { conversationId, name, categoryId }, 'PATCH'),
     apply: (id: string, conversationId: string) => call<Applied>(`${one(id)}/apply`, { conversationId }),
     discard: async (id: string, conversationId: string) => { await call(`${one(id)}/discard`, { conversationId }); },
   };

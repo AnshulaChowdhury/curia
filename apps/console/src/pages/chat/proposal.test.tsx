@@ -41,6 +41,25 @@ describe('ProposalCard', () => {
     expect(html).not.toContain('$0.00');
   });
 
+  it('offers other categories for a row\'s amounts, leaving out those other rows change', () => {
+    const categories = [{ id: 'h', name: 'Home' }, { id: 'r', name: 'Rent' }];
+    const html = renderToStaticMarkup(<ProposalCard {...handlers} outcome={null} error={null} busy={false} categories={categories} onCategory={none} proposal={{ id: 'p', expiresAt: '', rows: [
+      { action: 'create', name: 'Renovation', kind: 'expense', categoryId: null, amounts: [{ month: '2031-03', cents: 1, was: null }] },
+      { action: 'update', name: 'Rent', kind: 'expense', categoryId: 'r', amounts: [{ month: '2031-03', cents: 2, was: 1 }] },
+    ] }} />);
+    expect(html).toContain('<option value="" selected="">New: Renovation</option><option value="h">Home</option></select>');
+    expect(html).toContain('<option value="" selected="">Rent (proposed)</option><option value="h">Home</option></select>');
+    expect(html).toContain('or choose another category');
+  });
+
+  it('shows the category chosen and what it replaced', () => {
+    const html = renderToStaticMarkup(<ProposalCard {...handlers} outcome={null} error={null} busy={false} categories={[{ id: 'h', name: 'Home' }]} onCategory={none} proposal={{ id: 'p', expiresAt: '', rows: [
+      { action: 'update', name: 'Home', kind: 'expense', previousKind: 'expense', categoryId: 'h', amounts: [{ month: '2031-03', cents: 1, was: 5 }], proposed: { action: 'create', name: 'Renovation', categoryId: null } },
+    ] }} />);
+    expect(html).toContain('instead of new Renovation');
+    expect(html).toContain('<option value="h" selected="">Home</option>');
+  });
+
   it('is absent with nothing to say, and reports what happened', () => {
     expect(renderToStaticMarkup(<ProposalCard {...handlers} proposal={null} outcome={null} error={null} busy={false} />)).toBe('');
     expect(renderToStaticMarkup(<ProposalCard {...handlers} proposal={null} outcome="Applied: 2 created." error={null} busy={false} />)).toContain('Applied: 2 created.');
