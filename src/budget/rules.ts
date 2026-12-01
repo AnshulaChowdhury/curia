@@ -43,6 +43,8 @@ export function merchantKey(text: string): string {
 /** Descriptions that say how money moved, not what for: a category approved once should not be assumed again. */
 const GENERIC = /\b(e-?transfer|interac|transfer|tfr|cheque|check|withdrawal|atm|abm|cash|deposit|payment|bill pay|pre-?authorized)\b/;
 export const isGenericMerchant = (key: string): boolean => key === '' || GENERIC.test(key);
+/** Whether bank text reads as money moving, which is one sign of a transfer. */
+export const mentionsMovingMoney = (text: string): boolean => GENERIC.test(text.toLowerCase());
 
 export const directionOf = (amountCents: number): Direction => (amountCents < 0 ? 'out' : 'in');
 

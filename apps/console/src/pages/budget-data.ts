@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetComment, CommentPlace, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth } from './budget-utils.js';
+import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetComment, CommentPlace, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth, SavingsAccount, SavingsProgress, TransferChoice, TransferSide, TransferSuggestion } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -18,8 +18,11 @@ export interface ReviewData {
   /** True when `review` covers every month, not only `month`. */
   allMonths: boolean;
   categories: BudgetCategory[];
-  /** Transactions with no category, or a guess the owner has not confirmed. */
+  /** Transactions with no category, or a guess the owner has not confirmed; all of the month's when `everything`. */
   review: BudgetTxn[];
+  everything?: boolean;
+  /** For labelling transfers: the accounts, and what looks like one. Absent when they could not be read. */
+  transfers?: { accounts: string[]; suggestions: TransferSuggestion[] };
 }
 
 export interface BudgetsData {
@@ -38,6 +41,8 @@ export interface DashboardData {
   trend: BudgetTrend;
   /** Connected banks that need the owner: a fresh login, or a sync that failed. */
   banksNeedingYou: Array<{ id: string; institution: string; status: 'needs_login' | 'error' }>;
+  /** Planned against saved; absent when it could not be read, which costs only that panel. */
+  savings?: SavingsProgress | null;
 }
 
 export interface AccountInput { id: string | null; name: string; type: AccountType; balanceCents: number }
@@ -125,27 +130,46 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
       await call(`/api/budget/comments/${encodeURIComponent(id)}`, 'DELETE');
     },
     /** What still needs a category, in one month or in all of them. */
-    loadReview: (month: string, allMonths: boolean) => load<ReviewData>(async () => {
-      const [cats, review] = await Promise.all([
+    loadReview: (month: string, allMonths: boolean, everything = false) => load<ReviewData>(async () => {
+      const when = allMonths && !everything ? '' : `month=${encodeURIComponent(month)}`;
+      const [cats, review, transfers] = await Promise.all([
         categories(),
-        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?${allMonths ? '' : `month=${encodeURIComponent(month)}&`}needsReview=true&limit=500`),
+        call<{ transactions: BudgetTxn[] }>(`/api/budget/transactions?${[when, everything ? '' : 'needsReview=true', 'limit=500'].filter(Boolean).join('&')}`),
+        // Labelling transfers is an addition: without it, categorising still works.
+        call<{ accounts: string[]; suggestions: TransferSuggestion[] }>(`/api/budget/transfers${when ? `?${when}` : ''}`)
+          .catch(err => { console.error('budget transfers failed to load', err); return undefined; }),
       ]);
-      return { month, allMonths, categories: cats, review: review.transactions };
+      return { month, allMonths, categories: cats, review: review.transactions, everything, transfers };
     }),
+    transferMatches: async (id: string, account: string) =>
+      (await call<{ matches: TransferSide[] }>(`/api/budget/transactions/${encodeURIComponent(id)}/transfer-matches?account=${encodeURIComponent(account)}`)).matches,
+    async labelTransfer(id: string, choice: TransferChoice): Promise<void> {
+      await call(`/api/budget/transactions/${encodeURIComponent(id)}/transfer`, 'PUT', choice);
+    },
+    async removeTransfer(id: string): Promise<void> {
+      await call(`/api/budget/transactions/${encodeURIComponent(id)}/transfer`, 'DELETE');
+    },
+    confirmTransfers: (items: Array<{ id: string } & TransferChoice>) => call<{ labelled: number }>('/api/budget/transfers', 'POST', { items }),
+    savingsAccounts: async () => (await call<{ accounts: SavingsAccount[] }>('/api/budget/savings-accounts')).accounts,
+    async setSavingsAccount(account: string, categoryId: string | null, insideOnly: boolean): Promise<void> {
+      await call('/api/budget/savings-accounts', 'PUT', { account, categoryId, insideOnly });
+    },
     /** Asks the AI to suggest categories now. */
     suggest: () => call<Suggested>('/api/budget/transactions/suggest', 'POST'),
     /** Everything the dashboard shows: the chosen month, plus net worth, history and bank health as of today. */
     loadDashboard: (month: string, asOf: string) => load<DashboardData>(async () => {
-      const [summary, netWorth, trend, banks] = await Promise.all([
+      const [summary, netWorth, trend, banks, savings] = await Promise.all([
         call<BudgetSummary>(`/api/budget/summary?month=${encodeURIComponent(month)}`),
         call<NetWorth>('/api/budget/accounts'),
         call<BudgetTrend>(`/api/budget/trend?asOf=${encodeURIComponent(asOf)}`),
         // Bank connections are optional: without Plaid set up there are simply none to report.
         call<{ links: Array<{ id: string; institution: string; status: string }> }>('/api/budget/banks')
           .catch(err => { console.error('budget bank status failed', err); return { links: [] }; }),
+        call<SavingsProgress>(`/api/budget/savings?month=${encodeURIComponent(month)}`)
+          .catch(err => { console.error('budget savings failed to load', err); return null; }),
       ]);
       const banksNeedingYou = banks.links.flatMap(l => (l.status === 'needs_login' || l.status === 'error' ? [{ id: l.id, institution: l.institution, status: l.status as 'needs_login' | 'error' }] : []));
-      return { summary, netWorth, trend, banksNeedingYou };
+      return { summary, netWorth, trend, banksNeedingYou, savings };
     }),
     async saveAccount({ id, ...fields }: AccountInput): Promise<void> {
       if (id) await call(`/api/budget/accounts/${encodeURIComponent(id)}`, 'PUT', fields);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { AccountLabels } from './AccountLabels.js';
 import { AddTransactions } from './BudgetAccountsPanel.js';
-import { ActionItems, CategoryBar, SpendingPanel, StatusColumn, Tiles } from './BudgetDashboard.js';
+import { ActionItems, CategoryBar, SavingsPanel, SpendingPanel, StatusColumn, Tiles } from './BudgetDashboard.js';
 import { MonthPicker } from './MonthPicker.js';
 import { NetWorthSection } from './NetWorthPanel.js';
 import { budgetClient, type BudgetLoad, type DashboardData } from './budget-data.js';
@@ -42,6 +42,7 @@ export function OverviewView({ load, month, onMonth, onChanged, accounts, labels
             <StatusColumn data={data} column="near" />
             <StatusColumn data={data} column="under" />
           </div>
+          <SavingsPanel data={data} />
           <NetWorthSection data={data.netWorth} onChanged={onChanged} />
           {labels}
         </>

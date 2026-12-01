@@ -74,6 +74,19 @@ describe('BudgetReader', () => {
     expect(store.listCategories).toHaveBeenCalledWith({ includeArchived: true });
   });
 
+  it('says which transactions are transfers, and which way', async () => {
+    const { reader, store } = build();
+    const [row] = await store.listTransactions();
+    store.listTransactions.mockResolvedValue([
+      { ...row!, categoryId: null, source: null, amountCents: -500, transfer: { account: 'Savings', peerId: null } },
+      { ...row!, categoryId: null, source: null, amountCents: 700, transfer: { account: null, peerId: null } },
+      { ...row!, transfer: null },
+    ]);
+    const out = (await reader.transactions({ month: '2031-03' })).transactions;
+    expect(out.map(t => t.transfer)).toEqual(['to Savings', 'from outside these accounts', undefined]);
+    expect(out[2]).not.toHaveProperty('transfer');
+  });
+
   it('caps limits and returns bank text only as data', async () => {
     const { reader, store } = build();
     const out = await reader.needsReview(9999);

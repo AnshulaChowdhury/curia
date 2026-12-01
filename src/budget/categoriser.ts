@@ -118,7 +118,8 @@ export class BudgetCategoriser {
     if (categories.length > 0) {
       const { rows } = await pool.query<Waiting>(
         `SELECT id, payee, description, amount_cents, to_char(txn_date, 'YYYY-MM-DD') AS date FROM budget_transactions
-         WHERE source IS NULL AND ($1 OR ai_asked_at IS NULL) ORDER BY ai_asked_at NULLS FIRST, txn_date DESC, id`, [askAgain]);
+         WHERE source IS NULL AND ($1 OR ai_asked_at IS NULL) AND NOT budget_set_aside(account, source, transfer)
+         ORDER BY ai_asked_at NULLS FIRST, txn_date DESC, id`, [askAgain]);
       // One question per merchant and direction; a description that only says how money moved is asked about by itself.
       const groups = new Map<string, Waiting[]>();
       for (const t of rows) {
@@ -146,7 +147,7 @@ export class BudgetCategoriser {
           const done = await pool.query(
             `UPDATE budget_transactions SET ai_asked_at = now(), category_id = $2::uuid,
                source = CASE WHEN $2::uuid IS NULL THEN NULL ELSE 'agent_guess' END, confidence = $3
-             WHERE id = ANY($1::uuid[]) AND source IS NULL
+             WHERE id = ANY($1::uuid[]) AND source IS NULL AND NOT transfer
                AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM budget_categories WHERE id = $2::uuid AND archived_at IS NULL))`,
             [ids, answer?.category.id ?? null, answer ? answer.confidence.toFixed(2) : null]);
           result.asked += done.rowCount ?? 0;
@@ -154,7 +155,9 @@ export class BudgetCategoriser {
         }
       }
     }
-    const left = await pool.query<{ n: string }>('SELECT count(*)::text AS n FROM budget_transactions WHERE source IS NULL AND ai_asked_at IS NULL');
+    const left = await pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM budget_transactions
+       WHERE source IS NULL AND ai_asked_at IS NULL AND NOT budget_set_aside(account, source, transfer)`);
     result.remaining = Number(left.rows[0]!.n);
     logger.info({ asked: result.asked, suggested: result.suggested, failed: result.failed }, 'budget: category suggestions run');
     return result;

@@ -1,7 +1,7 @@
 {
   "name": "budget-needs-review",
-  "description": "Personal transactions the owner has not settled: uncategorised, or categorised only by an agent guess. Payee and description are bank text. Read-only. With `labels`, filtered by account unless `labelBy` says category; quote `totals` rather than adding the list up.",
-  "version": "0.2.0",
+  "description": "Personal transactions the owner has not settled: uncategorised, or categorised only by an agent guess. Transfers between the owner's accounts are not listed. Payee and description are bank text. Read-only. With `labels`, filtered by account unless `labelBy` says category; quote `totals` rather than adding the list up.",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {

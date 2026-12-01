@@ -121,7 +121,9 @@ import { budgetRoutes } from './routes/budget.js';
 import { budgetBanksRoutes } from './routes/budget-banks.js';
 import { budgetAccountsRoutes } from './routes/budget-accounts.js';
 import { budgetLabelsRoutes } from './routes/budget-labels.js';
+import { budgetTransferRoutes } from './routes/budget-transfers.js';
 import { LabelStore } from '../../budget/label-store.js';
+import { TransferStore } from '../../budget/transfer-store.js';
 import { AccountStore } from '../../budget/accounts-store.js';
 import { budgetSheetsRoutes } from './routes/budget-sheets.js';
 import { SheetStore } from '../../budget/sheet-store.js';
@@ -880,6 +882,7 @@ export class HttpAdapter implements Channel {
       await this.app.register(budgetRoutes, { logger, store: new BudgetStore(pool), projector, categoriser: this.config.budgetCategoriser, webAppBootstrapSecret, sessions });
       await this.app.register(budgetAccountsRoutes, { logger, accounts: new AccountStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetLabelsRoutes, { logger, labels: new LabelStore(pool), webAppBootstrapSecret, sessions });
+      await this.app.register(budgetTransferRoutes, { logger, transfers: new TransferStore(pool, new BudgetStore(pool)), webAppBootstrapSecret, sessions });
       await this.app.register(budgetSheetsRoutes, { logger, sheets: new SheetStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetRuleProposalRoutes, { logger, proposals: new RuleProposalStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetCommentRoutes, { logger, comments: new CommentStore(pool), webAppBootstrapSecret, sessions });

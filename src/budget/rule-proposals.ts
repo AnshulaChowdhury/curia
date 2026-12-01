@@ -118,7 +118,8 @@ export class RuleProposalStore {
       readRulesText(this.pool),
       this.pool.query<{ payee: string; description: string; amount_cents: number; source: string | null; category: string | null }>(
         `SELECT t.payee, t.description, t.amount_cents, t.source, c.name AS category
-         FROM budget_transactions t LEFT JOIN budget_categories c ON c.id = t.category_id ORDER BY t.txn_date DESC, t.id`),
+         FROM budget_transactions t LEFT JOIN budget_categories c ON c.id = t.category_id
+         WHERE NOT t.transfer ORDER BY t.txn_date DESC, t.id`),
       this.pool.query<{ name: string; kind: string }>('SELECT name, kind FROM budget_categories WHERE archived_at IS NULL ORDER BY sort_order, lower(name)'),
     ]);
     let rules: Rule[] = [];

@@ -88,6 +88,8 @@ export interface BudgetTransactionForAgent {
   amount: number;
   category: string | null;
   categorisedBy: 'rule' | 'agent_guess' | 'you' | null;
+  /** Given when the owner labelled it a transfer between their accounts. */
+  transfer?: string;
 }
 
 /** Net worth today for some account labels, and income less expenses for the same category labels. */
@@ -260,6 +262,8 @@ export class BudgetReader {
       transactions: rows.map((t: BudgetTransaction) => ({
         date: t.date, account: t.account, payee: t.payee, description: t.description, amount: dollars(t.amountCents),
         category: t.categoryId ? (names.get(t.categoryId) ?? null) : null, categorisedBy: t.source,
+        // Money moved between the owner's accounts: not spending or income.
+        ...(t.transfer ? { transfer: `${t.amountCents < 0 ? 'to' : 'from'} ${t.transfer.account ?? 'outside these accounts'}` } : {}),
       })),
       ...(chosen && totals ? {
         labelFilter: { labels: chosen.names, by },

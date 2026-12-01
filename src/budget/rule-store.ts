@@ -45,10 +45,11 @@ export interface RuleRow {
   id: string; payee: string; description: string; amount_cents: number; category_id: string | null; source: string | null; rule_id: string | null;
 }
 
-/** Every transaction the rules may decide: those whose category the owner has not chosen. */
+/** Every transaction the rules may decide: those whose category the owner has not chosen, and that are not transfers. */
 export async function ruleRows(db: Queryable): Promise<RuleRow[]> {
   const { rows } = await db.query<RuleRow>(
-    `SELECT id, payee, description, amount_cents, category_id, source, rule_id FROM budget_transactions WHERE source IS DISTINCT FROM 'you'`);
+    `SELECT id, payee, description, amount_cents, category_id, source, rule_id FROM budget_transactions
+     WHERE source IS DISTINCT FROM 'you' AND NOT transfer`);
   return rows;
 }
 
@@ -91,7 +92,7 @@ export async function applyRules(db: Queryable, merchants?: Set<string>): Promis
     // Checked again in the statement: the owner may have chosen one while this ran.
     const done = await db.query(
       `UPDATE budget_transactions SET category_id = $2, source = 'rule', rule_id = $3, confidence = NULL
-       WHERE id = ANY($1::uuid[]) AND source IS DISTINCT FROM 'you'`, [g.ids, g.categoryId, g.ruleId]);
+       WHERE id = ANY($1::uuid[]) AND source IS DISTINCT FROM 'you' AND NOT transfer`, [g.ids, g.categoryId, g.ruleId]);
     changed += done.rowCount ?? 0;
   }
   if (clear.length) {
