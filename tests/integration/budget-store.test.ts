@@ -586,6 +586,17 @@ describeIf('budget store', () => {
     expect(await new AccountStore(pool).withoutBalance([joint.id])).toBe(1);
   });
 
+  it('takes a category with no usual amount, and clearing one keeps the amounts given to single months', async () => {
+    const none = await store.createCategory({ name: 'T-None', monthlyCents: null });
+    expect(none.monthlyCents).toBeNull();
+    const had = await store.createCategory({ name: 'T-Had', monthlyCents: 5000 });
+    await store.setMonthAmount(had.id, '2031-04', 7000);
+    expect((await store.updateCategory(had.id, { monthlyCents: null })).monthlyCents).toBeNull();
+    const plan = await store.plan('2031-03', 2);
+    const amounts = (id: string) => plan.categories.find(c => c.categoryId === id)!.amounts.map(a => a.cents);
+    expect([amounts(none.id), amounts(had.id)]).toEqual([[null, null], [null, 7000]]);
+  });
+
   // -- transfers between the owner's accounts (ADR-080) ---------------------------------------------------------
 
   const transfers = () => new TransferStore(pool, store);

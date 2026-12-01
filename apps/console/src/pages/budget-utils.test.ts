@@ -144,6 +144,12 @@ describe('validateDraft', () => {
     expect(validateDraft({ name: 'groceries', kind: 'expense', amount: '10', rollover: false }, CATEGORIES, null).errors.name).toBeTruthy();
     expect(validateDraft({ name: 'New', kind: 'expense', amount: 'x', rollover: false }, CATEGORIES, null).errors.amount).toBeTruthy();
   });
+  it('takes a blank amount as no usual amount, which zero is not', () => {
+    const draft = (amount: string) => validateDraft({ name: 'New', kind: 'savings', amount, rollover: false }, CATEGORIES, null);
+    for (const blank of ['', '   ']) expect(draft(blank)).toMatchObject({ ok: true, errors: {}, value: { monthlyCents: null } });
+    expect(draft('0').value).toMatchObject({ monthlyCents: 0 });
+    for (const wrong of ['$', ',', '-1', '1.234']) expect(draft(wrong).ok, wrong).toBe(false);
+  });
   it('allows keeping the same name while editing', () => {
     const r = validateDraft({ name: 'Groceries', kind: 'expense', amount: '650', rollover: true }, CATEGORIES, 'cat-groceries');
     expect(r.ok).toBe(true);

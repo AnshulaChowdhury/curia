@@ -272,7 +272,8 @@ export interface CategoryDraft { name: string; kind: CategoryKind; amount: strin
 export interface DraftResult {
   ok: boolean;
   errors: { name?: string; amount?: string };
-  value?: { name: string; kind: CategoryKind; monthlyCents: number; rollover: boolean };
+  /** `monthlyCents` is null when the amount was left blank: no usual amount, only what individual months are given. */
+  value?: { name: string; kind: CategoryKind; monthlyCents: number | null; rollover: boolean };
 }
 
 export function validateDraft(draft: CategoryDraft, existing: BudgetCategory[], editingId: string | null): DraftResult {
@@ -283,8 +284,9 @@ export function validateDraft(draft: CategoryDraft, existing: BudgetCategory[], 
   else if (existing.some(c => c.id !== editingId && !c.archived && c.name.toLowerCase() === name.toLowerCase())) {
     errors.name = 'A category with this name already exists.';
   }
-  const cents = parseDollarsToCents(draft.amount);
-  if (cents === null) errors.amount = 'Enter an amount like 250 or 250.00.';
-  if (errors.name || errors.amount || cents === null) return { ok: false, errors };
+  const blank = draft.amount.trim() === '';
+  const cents = blank ? null : parseDollarsToCents(draft.amount);
+  if (!blank && cents === null) errors.amount = 'Enter an amount like 250 or 250.00, or leave it blank.';
+  if (errors.name || errors.amount) return { ok: false, errors };
   return { ok: true, errors, value: { name, kind: draft.kind, monthlyCents: cents, rollover: draft.rollover } };
 }

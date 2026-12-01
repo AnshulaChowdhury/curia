@@ -47,7 +47,7 @@ export interface DashboardData {
 
 export interface AccountInput { id: string | null; name: string; type: AccountType; balanceCents: number }
 
-export interface CategoryInput { id: string | null; name: string; kind: CategoryKind; monthlyCents: number; rollover: boolean }
+export interface CategoryInput { id: string | null; name: string; kind: CategoryKind; monthlyCents: number | null; rollover: boolean }
 
 /** Map an HTTP status to a load state. 401 and 403 are treated the same: locked. */
 export function stateForStatus(status: number): 'ok' | 'locked' | 'error' {
