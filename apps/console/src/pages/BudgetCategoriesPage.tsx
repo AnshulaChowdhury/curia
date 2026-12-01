@@ -19,6 +19,7 @@ export function Categories({ client = budgetClient, companyClient }: { client?: 
   const asked = useRef(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
 
   // Only the latest answer is applied.
   const refresh = useCallback(async () => {
@@ -36,6 +37,13 @@ export function Categories({ client = budgetClient, companyClient }: { client?: 
   const all: BudgetCategory[] = data?.categories ?? [];
   const categories = all.filter(c => !c.archived);
   const archived = all.filter(c => c.archived);
+  // The search matches the name or the type; a category being edited or confirmed stays in view.
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (c: BudgetCategory) =>
+    c.id === editingId || c.id === confirmId ||
+    words.every(w => `${c.name} ${KIND_LABEL[c.kind]}`.toLowerCase().includes(w));
+  const shown = categories.filter(matches);
+  const shownArchived = archived.filter(matches);
 
   async function saveCategory(id: string | null, value: ValidCategory): Promise<string | null> {
     try {
@@ -75,15 +83,21 @@ export function Categories({ client = budgetClient, companyClient }: { client?: 
             </p>
             {company.error && <p className="bud-error" role="alert">{company.error}</p>}
             {savings.error && <p className="bud-error" role="alert">{savings.error}</p>}
+            {all.length > 0 && (
+              <input type="search" className="bud-input bud-search" aria-label="Search categories" placeholder="Search categories"
+                value={search} onChange={e => setSearch(e.target.value)} />
+            )}
             {categories.length === 0 ? (
               <p className="bud-hint">No categories yet. Add your first one above.</p>
+            ) : shown.length === 0 ? (
+              <p className="bud-hint" role="status">No categories match “{search.trim()}”.</p>
             ) : (
               <div className="bud-table-wrap"><table className="bud-table">
                 <thead>
                   <tr><th scope="col">Category</th><th scope="col">Company Expense</th><th scope="col">Type</th><th scope="col" className="bud-right">Usual per month</th><th scope="col">Rollover</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
                 </thead>
                 <tbody>
-                  {categories.map(c => (
+                  {shown.map(c => (
                     <Fragment key={c.id}>
                     <CompanyRow company={company} categoryId={c.id} name={c.name} columns={6}>
                     <tr className={editingId === c.id ? 'bud-editing-row' : undefined}>
@@ -114,7 +128,7 @@ export function Categories({ client = budgetClient, companyClient }: { client?: 
             )}
           </section>
 
-          {archived.length > 0 && (
+          {shownArchived.length > 0 && (
             <section className="dash-card" aria-labelledby="bud-arch-h">
               <h2 id="bud-arch-h" className="dash-card-title">Archived</h2>
               <p className="bud-hint">Their transactions keep them and past months still show them. Nothing new can be added.</p>
@@ -123,7 +137,7 @@ export function Categories({ client = budgetClient, companyClient }: { client?: 
                   <tr><th scope="col">Category</th><th scope="col">Company Expense</th>{data.labels.length > 0 && <th scope="col">Label</th>}<th scope="col" className="bud-right">Transactions</th><th scope="col"><span className="bud-sr">Actions</span></th></tr>
                 </thead>
                 <tbody>
-                  {archived.map(c => (
+                  {shownArchived.map(c => (
                     <CompanyRow key={c.id} company={company} categoryId={c.id} name={c.name} columns={data.labels.length > 0 ? 5 : 4}>
                     <tr>
                       <td>{c.name}</td>

@@ -117,4 +117,21 @@ describe('Categories tab', () => {
     expect(client.deleteCategory).toHaveBeenCalledWith('r');
     expect(host.querySelector('.bud-notice')!.textContent).toBe('Deleted Rent.');
   });
+
+  it('narrows the list by name or type, keeps the category being edited, and says when nothing matches', async () => {
+    const { host, click, type, editForm } = await show();
+    const box = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const names = () => [...host.querySelectorAll('td.bud-name')].map(td => td.textContent);
+    type(box, 'gro');
+    expect(names()).toEqual(['Groceries']);
+    type(box, 'expense');
+    expect(names()).toEqual(['Groceries', 'Rent']);
+    await click('Edit Rent');
+    type(box, 'gro');
+    expect(names()).toEqual(['Groceries', 'Rent']);
+    expect(editForm('Rent')).not.toBeNull();
+    await click('Cancel');
+    type(box, 'zzz');
+    expect(host.textContent).toContain('No categories match');
+  });
 });

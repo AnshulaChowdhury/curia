@@ -4175,6 +4175,7 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-grid > * { min-width: 0; }
 @media (max-width: 900px) { .bud-grid { grid-template-columns: minmax(0, 1fr); } }
 
+.bud-search { width: 100%; max-width: 320px; margin: 8px 0; }
 .bud-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--app-fg-muted); }
 .bud-ok { margin: 0; font-size: 13px; color: var(--app-green); }
 .bud-error { margin: 0; font-size: 13px; color: var(--app-destructive); }
