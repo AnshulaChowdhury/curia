@@ -445,7 +445,11 @@ export function ReportView({ id, lists, client, onBack }: { id: string; lists: Q
       {preview && (
         <Preview key={`${preview.paymentId}-${preview.shown.hash}`} preview={preview.shown} busy={busy} onSend={send}
           onAccount={accountId => look(preview.paymentId, accountId)} onCancel={() => setPreview(null)}
-          onLink={qboId => { const paymentId = preview.paymentId!; setPreview(null); void run(() => client.linkPayment(id, paymentId, qboId)); }} />
+          onLink={(qboId, confirm) => {
+            const { paymentId, shown } = preview;
+            setPreview(null);
+            void run(() => client.linkPayment(id, paymentId!, qboId, shown.accountId, confirm));
+          }} />
       )}
       {asking && (
         <div className="dash-card" role="alertdialog" aria-labelledby="exp-ask-h">

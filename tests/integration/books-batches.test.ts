@@ -614,7 +614,10 @@ describeIf('company expense reports', () => {
         CompanyInfo: [{ Id: '1', CompanyName: 'Invented Company' }],
       };
       posts: Array<{ path: string; requestid: string; body: Record<string, unknown> }> = [];
-      next: 'lost_reply' | 'lost_request' | 'refuse' | 'adds_tax' | null = null;
+      next: 'lost_reply' | 'lost_request' | 'refuse' | 'conflict' | 'timed_out' | 'adds_tax' | null = null;
+      realm = 'company-1';
+      /** Runs before a read whose query it matches, once. */
+      onRead: { query: RegExp; run: () => Promise<unknown> } | null = null;
       /** Runs while a write is in flight. */
       during: (() => Promise<unknown>) | null = null;
       signals: Array<AbortSignal | undefined> = [];
@@ -626,11 +629,16 @@ describeIf('company expense reports', () => {
         return made;
       }
 
-      status = async () => ({ configured: true, connected: true, environment: 'production' as const });
+      status = async () => ({ configured: true, connected: true, environment: 'production' as const, realmId: this.realm });
 
       api = async (method: 'GET' | 'POST', path: string, params: Record<string, string> = {}, body?: unknown, signal?: AbortSignal): Promise<unknown> => {
         if (method === 'GET') {
           const q = params['query']!;
+          const hook = this.onRead;
+          if (hook?.query.test(q)) {
+            this.onRead = null;
+            await hook.run();
+          }
           const entity = /from (\w+)/.exec(q)![1]!;
           let rows = this.entries[entity] ?? [];
           for (const [, field, op, value] of q.matchAll(/(\w+) (=|>=|<=) '([^']*)'/g)) {
@@ -652,6 +660,7 @@ describeIf('company expense reports', () => {
         this.next = null;
         if (how === 'lost_request') throw new Error('socket hang up');
         if (how === 'refuse') throw new QboApiError(400, 'A business validation error has occurred');
+        if (how === 'conflict' || how === 'timed_out') throw new QboApiError(how === 'conflict' ? 409 : 408, 'Another request is in progress');
         const sum = sent.Line!.reduce((n, l) => n + Math.round(l.Amount * 100), 0) / 100;
         const total = how === 'adds_tax' ? Math.round(sum * 113) / 100 : sum;
         const made = this.add(entity, { ...structuredClone(sent), TotalAmt: total, ...(entity === 'Bill' ? { Balance: total } : {}) });
@@ -707,6 +716,7 @@ describeIf('company expense reports', () => {
       const preview = await sender.previewBill(draft!.id);
       expect(qbo.posts).toEqual([]);
       expect(preview).toMatchObject({ company: 'Invented Company', environment: 'production', totalCents: 10_170, blockers: [], warnings: [] });
+      expect(preview.location).toBe('Name loc-a');
       expect(preview.payload).toMatchObject({
         VendorRef: { value: 'ven-same' }, DepartmentRef: { value: 'loc-a' }, TxnDate: '2018-03-09', GlobalTaxCalculation: 'TaxInclusive',
         Line: [
@@ -941,6 +951,7 @@ describeIf('company expense reports', () => {
 
       const preview = await sender.previewPayment(march, pid, {});
       expect(preview).toMatchObject({ accountId: '35', totalCents: 14_000, blockers: [], warnings: [] });    // paired by the books service
+      expect(preview.bank).toMatchObject({ account: 'x-chequing', date: '2018-04-05', amountCents: 15_000 });
       expect(preview.notes.join(' ')).toContain('only the $140.00');
       expect(preview.payload).toMatchObject({
         PayType: 'Check', CheckPayment: { BankAccountRef: { value: '35' } }, TotalAmt: 140, TxnDate: '2018-04-05', DepartmentRef: { value: 'loc-a' },
@@ -993,7 +1004,7 @@ describeIf('company expense reports', () => {
       // The same payment already there (a bill it has paid down): sending records it, whatever is still owing.
       qbo.add('BillPayment', {
         DocNumber: blocked.docNumber, PrivateNote: `x [curia:${blocked.docNumber}]`, TxnDate: '2018-04-05', TotalAmt: 180,
-        VendorRef: { value: 'ven-same' },
+        VendorRef: { value: 'ven-same' }, CheckPayment: { BankAccountRef: { value: '35' } },
         Line: qbo.entries['Bill']!.map((b, i) => ({ Amount: i === 0 ? 100 : 80, LinkedTxn: [{ TxnId: b.Id, TxnType: 'Bill' }] })),
       });
       const there = await sender.previewPayment(march, pid, { accountId: '35' });
@@ -1027,7 +1038,7 @@ describeIf('company expense reports', () => {
       });
       qbo.entries['Bill']![0]!['Balance'] = 0;
       preview = await sender.previewPayment(march, pid, { accountId: '35' });
-      expect(preview.links).toMatchObject([{ qboId: theirs.Id, totalCents: 10_000 }]);
+      expect(preview.links).toMatchObject([{ qboId: theirs.Id, totalCents: 10_000, account: 'Chequing', warnings: [] }]);
       await expect(sender.link(march, pid, { qboId: '999999' })).rejects.toThrow('does not pay');
       await expect(sender.link(march, pid, { qboId: "1' or '1'='1" })).rejects.toThrow('not a QuickBooks entry');
       await sender.link(march, pid, { qboId: theirs.Id });
@@ -1057,6 +1068,222 @@ describeIf('company expense reports', () => {
       const second = await sender.previewPayment(march, next.id, { accountId: '36' });
       await sender.sendPayment(march, next.id, { accountId: '36', hash: second.hash, confirm: confirmAll(second) });
       expect(qbo.posts.map(p => [p.path, p.body['PayType']])).toEqual([['bill', undefined], ['billpayment', 'Check'], ['billpayment', 'CreditCard']]);
+    });
+
+    it('asks before paying a bill QuickBooks shows as paid another way, on any date or account', async () => {
+      const march = await owed(10_000);
+      await payments.addManual(march, { amountCents: 4_000, paidOn: '2018-04-02' });
+      await sendBill(march);
+      const pid = (await firstPayment(march)).id;
+      const bill = qbo.entries['Bill']![0]!;
+      const theirs = qbo.add('BillPayment', {
+        TxnDate: '2018-04-20', TotalAmt: 40, VendorRef: { value: 'ven-Owed 03' }, PayType: 'CreditCard', CreditCardPayment: { CCAccountRef: { value: '36' } },
+        Line: [{ Amount: 40, LinkedTxn: [{ TxnId: bill.Id, TxnType: 'Bill' }] }],
+      });
+      bill['Balance'] = 60;
+      const preview = await sender.previewPayment(march, pid, { accountId: '35' });
+      expect(preview.warnings.map(w => w.kind)).toEqual(['paid_there', 'could_be_there']);
+      expect(preview.warnings[0]!.message).toContain('$60.00 still owing');
+      expect(preview.links).toMatchObject([{ qboId: theirs.Id, account: 'Visa', bills: [{ amountCents: 4_000 }] }]);
+      await expect(sender.sendPayment(march, pid, { accountId: '35', hash: preview.hash }))
+        .rejects.toMatchObject({ warnings: [{ kind: 'paid_there' }, { kind: 'could_be_there' }] });
+      // Linking it says how it differs, and waits to be told.
+      await expect(sender.link(march, pid, { qboId: theirs.Id, accountId: '35' }))
+        .rejects.toMatchObject({ warnings: [{ kind: 'link_date' }, { kind: 'link_account' }] });
+      await sender.link(march, pid, { qboId: theirs.Id, accountId: '35', confirm: ['link_date', 'link_account'] });
+      expect(qbo.posts.map(p => p.path)).toEqual(['bill']);
+      expect((await firstPayment(march)).send).toMatchObject({ linked: true, qboId: theirs.Id });
+    });
+
+    it('names a payment already sent from here for the same money, and never says nothing is there', async () => {
+      for (const found of ['MISSING', 'already booked']) {
+        await wipe();
+        qbo.entries['Bill'] = [];
+        qbo.entries['BillPayment'] = [];
+        const march = await owed(20_000);
+        await payments.addManual(march, { amountCents: 10_000, paidOn: '2018-04-03' });
+        await sendBill(march);
+        const byHand = (await firstPayment(march)).id;
+        const first = await sender.previewPayment(march, byHand, { accountId: '35' });
+        await sender.sendPayment(march, byHand, { accountId: '35', hash: first.hash, confirm: confirmAll(first) });
+        const entry = (await firstPayment(march)).send!.qboId;
+        const batch = await push([out('p1', '-100.00', { qbo_status: found })]);
+        await payments.applyBankRow(march, { batchId: batch, rowId: 'p1', amountCents: 10_000, confirm: ['already_booked', 'duplicate'] });
+        const later = (await store.report(march)).payments.find(p => !p.send)!.id;
+        // The same account, and another: either way it is said.
+        for (const accountId of ['35', '36']) {
+          const preview = await sender.previewPayment(march, later, { accountId });
+          const ours = preview.warnings.find(w => w.kind === 'sent_from_here');
+          expect(ours?.message).toContain(`BillPayment ${entry} on 2018-04-03`);
+          if (accountId === '35') for (const w of preview.warnings) expect(w.message).not.toContain('No entry for the same amount');
+          await expect(sender.sendPayment(march, later, { accountId, hash: preview.hash })).rejects.toMatchObject({ kind: 'conflict' });
+        }
+      }
+    });
+
+    it('keeps one QuickBooks payment from counting for both an attempt and another payment', async () => {
+      const march = await owed(60_000);
+      await payments.addManual(march, { amountCents: 30_000, paidOn: '2018-04-02' });
+      await payments.addManual(march, { amountCents: 30_000, paidOn: '2018-04-02', confirm: ['duplicate'] });
+      await sendBill(march);
+      const [one, two] = (await store.report(march)).payments.map(p => p.id);
+      const preview = await sender.previewPayment(march, one!, { accountId: '35' });
+      qbo.next = 'lost_reply';
+      await expect(sender.sendPayment(march, one!, { accountId: '35', hash: preview.hash, confirm: confirmAll(preview) })).rejects.toThrow('Check QuickBooks');
+      const made = qbo.entries['BillPayment']![0]!;
+      expect((await sender.previewPayment(march, two!, { accountId: '35' })).links).toEqual([]);
+      await expect(sender.link(march, two!, { qboId: made.Id })).rejects.toThrow('another attempt');
+      // Counted elsewhere all the same (as could happen before this was refused): checking the attempt says so.
+      await pool.query(
+        `INSERT INTO expense_sends (kind, vendor_id, status, linked, request_id, doc_number, payload, expected_cents, qbo_id)
+         VALUES ('bill_payment', 'ven-Owed 03', 'sent', true, 'old-link', '', '{"bills":[]}', 30000, $1)`, [made.Id]);
+      const attempt = (await store.report(march)).payments.find(p => p.id === one)!.send!;
+      await sender.check(attempt.id);
+      expect((await store.report(march)).payments.find(p => p.id === one)!.send!.problem).toContain('also counted');
+    });
+
+    it('learns what the agent posted and the books found, after a row was applied', async () => {
+      const march = await owed(100_000);
+      const found = out('p2', '-70.00');
+      const batch = await push([out('p1', '-100.00'), found, out('never', '-5.00')]);
+      await batches.decide(batch, ['p1'], 'approved');
+      await offered(batch);
+      await batches.decide(batch, ['p1'], 'pending');
+      await payments.applyBankRow(march, { batchId: batch, rowId: 'p1', amountCents: 10_000, confirm: ['offered_to_agent'] });
+      await payments.applyBankRow(march, { batchId: batch, rowId: 'p2', amountCents: 7_000 });
+      const reported = await batches.recordResults(batch, {
+        p1: { status: 'posted', qbo_id: '900', entity: 'Purchase' }, never: { status: 'posted', qbo_id: '901', entity: 'Purchase' },
+      });
+      expect(reported).toEqual({ recorded: 1, ignored: ['never'] });                // never handed over
+      await batches.upsertBatch(batch, {}, [{ ...found, qbo_status: 'already booked', description: 'Changed' }]);
+      const now = (await batches.getBatch(batch)).rows.find(r => r.id === 'p2')!;
+      expect(now.row).toMatchObject({ qbo_status: 'already booked' });
+      expect(now.row['description']).toBe('ROW p2');                              // the rest of a held row stays
+
+      await sendBill(march);
+      qbo.entries['Purchase'] = [{ Id: '900', TxnDate: '2018-01-01', TotalAmt: 1 }];
+      const all = (await store.report(march)).payments;
+      const of = (cents: number) => all.find(p => p.amountCents === cents)!.id;
+      expect((await sender.previewPayment(march, of(10_000), { accountId: '35' })).blockers[0]).toContain('Purchase 900');
+      expect((await sender.previewPayment(march, of(7_000), { accountId: '35' })).warnings.map(w => w.kind)).toEqual(['was_booked']);
+    });
+
+    it('will not send a bill changed in another window while it was being sent', async () => {
+      const march = await owed(10_000);
+      const preview = await sender.previewBill(march);
+      qbo.onRead = {
+        query: /CompanyInfo/,                                     // the last thing the send reads before saving its attempt
+        run: async () => {
+          await store.reopen(march);
+          const line = (await store.report(march)).lines[0]!;
+          await store.updateLine(march, line.id, { memo: 'changed' });
+          await submit(march);
+        },
+      };
+      await expect(sender.sendBill(march, { hash: preview.hash })).rejects.toThrow('changed since the preview');
+      expect(qbo.posts).toEqual([]);
+      expect((await store.report(march)).bill).toBeNull();
+    });
+
+    it('gives the right reason on the first refresh after a payment is removed in QuickBooks', async () => {
+      const march = await owed(10_000);
+      await payments.addManual(march, { amountCents: 4_000, paidOn: '2018-04-02' });
+      await sendBill(march);
+      const pid = (await firstPayment(march)).id;
+      const preview = await sender.previewPayment(march, pid, { accountId: '35' });
+      await sender.sendPayment(march, pid, { accountId: '35', hash: preview.hash, confirm: confirmAll(preview) });
+      qbo.entries['BillPayment'] = [];
+      qbo.entries['Bill']![0]!['Balance'] = 100;
+      await sender.refresh(march);
+      expect((await firstPayment(march)).send).toMatchObject({ status: 'gone' });
+      expect((await store.report(march)).bill).toMatchObject({ status: 'sent', problem: null });
+    });
+
+    it('keeps the request id when a retry cannot search, and when QuickBooks does not say no', async () => {
+      const march = await owed(10_000);
+      for (const how of ['conflict', 'timed_out'] as const) {
+        qbo.next = how;
+        await expect(sendBill(march)).rejects.toThrow('Check QuickBooks');
+        expect((await store.report(march)).bill).toMatchObject({ status: 'unclear' });
+        clock += SETTLE_MS;
+        await sender.discard((await store.report(march)).bill!.id);
+      }
+      const preview = await sender.previewBill(march);
+      let searches = 0;
+      const failSecond = { query: /from Bill where DocNumber/, run: async (): Promise<void> => {
+        if (++searches === 2) throw new Error('socket hang up');
+        qbo.onRead = failSecond;                                  // the preview's own search passes
+      } };
+      qbo.onRead = failSecond;
+      await expect(sender.sendBill(march, { hash: preview.hash })).rejects.toThrow('nothing was sent');
+      await sendBill(march);
+      expect(new Set(qbo.posts.map(p => p.requestid)).size).toBe(1);
+    });
+
+    it('keeps another company’s entry numbers apart from this one’s', async () => {
+      const march = await owed(20_000);
+      await payments.addManual(march, { amountCents: 10_000, paidOn: '2018-04-02' });
+      await sendBill(march);
+      const bill = qbo.entries['Bill']![0]!;
+      const theirs = qbo.add('BillPayment', {
+        TxnDate: '2018-04-02', TotalAmt: 100, VendorRef: { value: 'ven-Owed 03' }, PayType: 'Check', CheckPayment: { BankAccountRef: { value: '35' } },
+        Line: [{ Amount: 100, LinkedTxn: [{ TxnId: bill.Id, TxnType: 'Bill' }] }],
+      });
+      bill['Balance'] = 100;
+      // Another company happens to use the same ids for a payment recorded here.
+      await pool.query(
+        `INSERT INTO expense_sends (kind, vendor_id, status, linked, request_id, doc_number, payload, expected_cents, qbo_id, company_id)
+         VALUES ('bill_payment', 'ven-Owed 03', 'sent', true, 'elsewhere', '', $1::jsonb, 10000, $2, 'company-2')`,
+        [JSON.stringify({ bills: [{ billId: bill.Id, amountCents: 10_000 }] }), theirs.Id]);
+      const pid = (await firstPayment(march)).id;
+      const preview = await sender.previewPayment(march, pid, { accountId: '35' });
+      expect(preview.links.map(l => l.qboId)).toEqual([theirs.Id]);
+      expect(preview.warnings.map(w => w.kind)).not.toContain('sent_from_here');
+      await sender.link(march, pid, { qboId: theirs.Id, accountId: '35' });
+      await sender.refresh(march);
+      expect((await firstPayment(march)).send).toMatchObject({ status: 'sent', problem: null });
+    });
+
+    it('sends a bill with no database connection to spare', async () => {
+      const march = await owed(10_000);
+      const narrow = new Pool({ connectionString: DATABASE_URL, max: 1, connectionTimeoutMillis: 2_000 });
+      try {
+        const one = new ExpenseSender({
+          pool: narrow, qbo, reports: new ExpenseStore(narrow, 'America/Toronto'), lists: { lists: async () => lists },
+          logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never,
+        });
+        const preview = await one.previewBill(march);
+        await one.sendBill(march, { hash: preview.hash });
+        expect(qbo.posts).toHaveLength(1);
+      } finally {
+        await narrow.end();
+      }
+    });
+
+    it('leaves alone what was sent to another QuickBooks company', async () => {
+      const march = await owed(10_000);
+      await payments.addManual(march, { amountCents: 10_000, paidOn: '2018-04-02' });
+      await sendBill(march);
+      const bill = (await store.report(march)).bill!;
+      qbo.realm = 'company-2';
+      const held = qbo.entries['Bill']!;
+      qbo.entries['Bill'] = [];
+      await expect(sender.refresh(march)).rejects.toThrow('another QuickBooks company');
+      await expect(sender.discard(bill.id)).rejects.toThrow('another QuickBooks company');
+      await expect(sender.previewPayment(march, (await firstPayment(march)).id, { accountId: '35' })).rejects.toThrow('another QuickBooks company');
+      expect((await store.report(march)).bill).toMatchObject({ status: 'sent' });
+
+      qbo.realm = 'company-1';
+      qbo.entries['Bill'] = held;
+      await pool.query('UPDATE expense_sends SET company_id = NULL');             // sent before companies were recorded
+      await sender.refresh(march);
+      expect((await pool.query('SELECT company_id FROM expense_sends')).rows).toEqual([{ company_id: 'company-1' }]);
+
+      const april = await owed(5_000, '04');
+      qbo.next = 'lost_request';
+      await expect(sendBill(april)).rejects.toThrow();
+      qbo.realm = 'company-2';
+      await expect(sender.check((await store.report(april)).bill!.id)).rejects.toThrow('another QuickBooks company');
     });
   });
 });

@@ -30,6 +30,13 @@ export const SEND_LABEL: Record<SendStatus, string> = {
 export interface SendInfo {
   id: string; status: SendStatus; linked: boolean; docNumber: string; qboId: string | null; problem: string | null; attemptedAt: string;
 }
+/** A bill payment already in QuickBooks that could be the one about to be sent. */
+export interface LinkChoice {
+  qboId: string; date: string; totalCents: number; docNumber: string; account: string | null;
+  bills: Array<{ reportNumber: number; amountCents: number }>;
+  /** How it differs from the payment here: each is confirmed before linking. */
+  warnings: Warning[];
+}
 /** What would be posted to QuickBooks, shown before anything is. */
 export interface SendPreview {
   kind: 'bill' | 'bill_payment';
@@ -37,8 +44,10 @@ export interface SendPreview {
   lines: Array<{ text: string; amountCents: number }>;
   payload: object | null; hash: string | null;
   blockers: string[]; warnings: Warning[]; notes: string[];
+  location: string | null;
+  bank: { account: string; date: string; description: string; amountCents: number } | null;
   accounts: Array<Ref & { card: boolean }>; accountId: string | null;
-  links: Array<{ qboId: string; date: string; totalCents: number; docNumber: string }>;
+  links: LinkChoice[];
 }
 
 export interface ReportSummary {
@@ -137,7 +146,8 @@ export function createExpenseClient(f: Fetcher = apiFetch) {
       (await call<{ preview: SendPreview }>(`${paymentPath(id, paymentId)}/preview`, 'POST', accountId ? { accountId } : {})).preview,
     sendPayment: (id: string, paymentId: string, accountId: string, hash: string, confirm: string[]) =>
       one(`${paymentPath(id, paymentId)}/send`, 'POST', { accountId, hash, confirm }),
-    linkPayment: (id: string, paymentId: string, qboId: string) => one(`${paymentPath(id, paymentId)}/link`, 'POST', { qboId }),
+    linkPayment: (id: string, paymentId: string, qboId: string, accountId: string | null, confirm: string[]) =>
+      one(`${paymentPath(id, paymentId)}/link`, 'POST', { qboId, ...(accountId ? { accountId } : {}), confirm }),
     settleSend: async (sendId: string, how: 'check' | 'discard'): Promise<void> => {
       await call(`/api/books/expense-sends/${encodeURIComponent(sendId)}/${how}`, 'POST');
     },

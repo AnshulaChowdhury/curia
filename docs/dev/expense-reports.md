@@ -21,7 +21,9 @@ QuickBooks is written only by those two Send buttons ([ADR-077](../adr/077-expen
 | Differs in QuickBooks | The entry does not match what was sent | Delete or correct it in QuickBooks, then **Refresh from QuickBooks** |
 | Removed in QuickBooks | It was deleted there | **Forget it**, then preview again. Forget payments before their bill |
 
-A payment already entered in QuickBooks can be **linked** from the preview instead of sent.
+A payment already entered in QuickBooks can be **linked** from the preview instead of sent. Where its date or account differs, tick that first. The preview also asks before sending when QuickBooks has a payment of the bill not counted here, shows less owing than expected, or Curia already sent the same amount within a week.
+
+What was sent to one QuickBooks company is left alone while another is connected: reconnect the first to check, refresh or forget it.
 
 ## How drafts are built
 

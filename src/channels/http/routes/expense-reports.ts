@@ -24,7 +24,7 @@
 //   POST   /api/books/expense-reports/:id/bill/send           — { hash, confirm? }: send the previewed bill
 //   POST   /api/books/expense-reports/:id/payments/:paymentId/preview — { accountId? }
 //   POST   /api/books/expense-reports/:id/payments/:paymentId/send    — { accountId, hash, confirm? }
-//   POST   /api/books/expense-reports/:id/payments/:paymentId/link    — { qboId }: record one already in QuickBooks
+//   POST   /api/books/expense-reports/:id/payments/:paymentId/link    — { qboId, accountId?, confirm? }: record one already in QuickBooks
 //   POST   /api/books/expense-sends/:id/check | /discard      — an attempt without a clear answer, or one removed there
 //   POST   /api/books/expense-reports/:id/quickbooks-refresh  — read its entries back and note what differs
 //
