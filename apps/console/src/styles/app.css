@@ -4562,6 +4562,11 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-plan-pickers { display: none; gap: 4px; flex-wrap: wrap; padding-bottom: 5px; font-weight: 400; }
 .bud-plan.is-editing .bud-plan-pickers { display: flex; }
 .bud-plan-pickers .chat-proposal-type { max-width: 100%; }
+.bud-plan-pickers .bud-row-actions { justify-content: flex-start; gap: 4px; }
+.bud-plan-pickers .bud-row-actions .btn-sm { padding: 2px 8px; font-size: 12px; }
+.bud-plan .bud-plan-name { box-sizing: border-box; width: 100%; margin: 4px 0; padding: 3px 6px; }
+.bud-plan .bud-plan-name[aria-invalid="true"] { border-color: var(--app-destructive); }
+.bud-plan .bud-name > .bud-err { display: block; padding-bottom: 4px; }
 .bud-plan tfoot { position: sticky; bottom: 0; z-index: 4; }
 .bud-table.bud-plan tfoot tr:first-child > * { border-top: 1px solid var(--app-primary); }
 .bud-table.bud-plan tfoot tr > * { height: 28px; }
@@ -4573,6 +4578,9 @@ table.records-table tbody tr.active td { background: transparent; }
   .bud-table.bud-plan .bud-name { padding-left: 28px; }
   .bud-plan .bud-plan-input, .bud-table.bud-plan thead th { min-width: 92px; }
   .bud-plan-scroll { scroll-padding-left: 150px; }
+  /* Editing needs room for the name box and the confirmation. */
+  .bud-table.bud-plan.is-editing tbody th, .bud-table.bud-plan.is-editing tfoot th { min-width: 200px; max-width: 210px; }
+  .bud-table.bud-plan.is-editing .bud-name { padding-left: 10px; }
 }
 
 /* Proposed budget changes, above the message box */

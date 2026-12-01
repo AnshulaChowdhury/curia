@@ -3,12 +3,14 @@
 // headings stay put while it scrolls. Each
 // amount saves as it is edited (empty goes back to the category's usual monthly amount), and the selected one can be
 // copied to every later month. Category names, month headings and amounts can carry comments. Filtered to some labels,
-// it shows and adds up only their categories.
+// it shows and adds up only their categories. While categories are being edited, each can be renamed, retyped, labelled,
+// and deleted or archived.
 
 import { useEffect, useRef, useState } from 'react';
-import { formatAmount, formatCents, formatMonth, formatMonthShort, KIND_LABEL, MAX_GRID_MONTHS, type BudgetComment, type BudgetLabel, type BudgetPlan, type CategoryKind, type CommentPlace, type FullPlan } from './budget-utils.js';
+import { formatAmount, formatCents, formatMonth, formatMonthShort, KIND_LABEL, MAX_GRID_MONTHS, type BudgetCategory, type BudgetComment, type BudgetLabel, type BudgetPlan, type CategoryKind, type CommentPlace, type FullPlan } from './budget-utils.js';
 import { CommentButton, CommentDialog, commentsAt, placeName } from './BudgetComments.js';
 import { LabelSelect } from './LabelSelect.js';
+import { RetireActions } from './RetireActions.js';
 import { AmountInput } from './AmountInput.js';
 import { NetWorthNote, netWorthRows } from './chat/ProposalNetWorth.js';
 
@@ -59,6 +61,30 @@ export function FillForward({ plan, selected, saving, onFill }: {
   );
 }
 
+/** A category's name as a box that saves when the reader moves on or presses Enter. Escape puts the name back. */
+function NameInput({ name, taken, onRename }: { name: string; taken: (name: string) => boolean; onRename: (name: string) => void }) {
+  const [clash, setClash] = useState(false);
+  function commit(input: HTMLInputElement) {
+    const typed = input.value.trim();
+    // An empty box is not a name: the old one comes back.
+    if (typed === '' || typed === name) { input.value = name; setClash(false); return; }
+    const used = taken(typed);
+    setClash(used);
+    if (!used) onRename(typed);
+  }
+  return (
+    <>
+      {/* Re-created when the saved name changes, so the box never shows a stale one. */}
+      <input key={name} className="bud-input bud-plan-name" type="text" maxLength={60} defaultValue={name} aria-label={`Name of ${name}`}
+        aria-invalid={clash ? true : undefined} onBlur={e => commit(e.currentTarget)}
+        onKeyDown={e => {
+          if (e.key === 'Escape') { e.currentTarget.value = name; setClash(false); } else if (e.key === 'Enter') commit(e.currentTarget);
+        }} />
+      {clash && <span className="bud-err" role="alert">A category with this name already exists.</span>}
+    </>
+  );
+}
+
 /** Which labels' categories the grid shows: any of those pressed, or everything when none is. */
 function LabelFilter({ labels, chosen, onChange }: { labels: BudgetLabel[]; chosen: string[]; onChange: (ids: string[]) => void }) {
   const button = (key: string, text: string, pressed: boolean, next: string[]) => (
@@ -86,7 +112,7 @@ function filteredFooter(categories: BudgetPlan['categories'], months: string[], 
   );
 }
 
-export function PlanGrid({ plan, current, saving = false, labels = [], comments, onSet, onType, onLabel, onFill, onAddMonths, onAddComment, onDeleteComment }: {
+export function PlanGrid({ plan, current, saving = false, labels = [], comments, details = [], onSet, onType, onLabel, onRename, onRetire, onFill, onAddMonths, onAddComment, onDeleteComment }: {
   plan: BudgetPlan & Partial<Pick<FullPlan, 'projection' | 'truncated'>>;
   /** This month, marked in the headings and scrolled into view. */
   current?: string;
@@ -96,9 +122,14 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
   labels?: BudgetLabel[];
   /** The comments on the grid; null when they could not be read. Left out, the grid has no comments at all. */
   comments?: BudgetComment[] | null;
+  /** The open categories as stored, which say whether each is deleted or archived. */
+  details?: BudgetCategory[];
   onSet: (categoryId: string, month: string, cents: number | null) => void;
   onType?: (categoryId: string, kind: CategoryKind) => void;
   onLabel?: (categoryId: string, labelId: string | null) => void;
+  onRename?: (categoryId: string, name: string) => void;
+  /** The owner has confirmed deleting the category, or archiving it when it has transactions. */
+  onRetire?: (category: BudgetCategory) => void;
   onFill?: (categoryId: string, months: string[], cents: number) => void;
   onAddMonths?: (count: number) => void;
   /** Rejects with the reason when the comment was not saved. */
@@ -108,8 +139,10 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
   const [selected, setSelected] = useState<Selected | null>(null);
   /** Sections folded away to their total row. */
   const [folded, setFolded] = useState<CategoryKind[]>([]);
-  /** Whether each category shows the pickers for its type and label. */
+  /** Whether each category shows the controls that change it. */
   const [editing, setEditing] = useState(false);
+  /** The category whose deletion or archiving is being confirmed. */
+  const [retiring, setRetiring] = useState<string | null>(null);
   /** The place whose comments are open. */
   const [commenting, setCommenting] = useState<CommentPlace | null>(null);
   const [wanted, setWanted] = useState<string[]>([]);
@@ -140,7 +173,8 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
   const column = (m: string) => (current === undefined || m > current ? '' : m === current ? ' is-current' : ' is-past');
   const figures = (cents: (index: number) => number) => plan.months.map((m, i) => <td key={m} className={`bud-right${column(m)}`}>{formatAmount(cents(i))}</td>);
   const gap = <tr className="bud-plan-gap" aria-hidden="true"><td colSpan={plan.months.length + 1} /></tr>;
-  const editable = Boolean(onType || (onLabel && labels.length > 0));
+  const editable = Boolean(onType || onRename || onRetire || (onLabel && labels.length > 0));
+  const nameTaken = (id: string) => (name: string) => plan.categories.some(c => c.categoryId !== id && c.name.toLowerCase() === name.toLowerCase());
 
   const scroller = useRef<HTMLDivElement>(null);
   const shown = useRef(0);
@@ -167,7 +201,7 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
           <div className="bud-plan-tools">
             {editable && (
               <button type="button" className={`btn btn-sm ${editing ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={editing}
-                onClick={() => setEditing(e => !e)}>Edit types and labels</button>
+                onClick={() => { setRetiring(null); setEditing(e => !e); }}>Edit categories</button>
             )}
             {onAddMonths && (
               <>
@@ -225,10 +259,15 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
                     </th>
                     {figures(i => total(g.rows, i))}
                   </tr>
-                  {open && g.rows.map(c => (
+                  {open && g.rows.map(c => {
+                    const stored = editing && onRetire ? details.find(d => d.id === c.categoryId) : undefined;
+                    return (
                     <tr key={c.categoryId}>
                       <th scope="row" className="bud-name">
-                        {c.name}{commentButton({ categoryId: c.categoryId, month: null }, true)}
+                        {editing && onRename
+                          ? <NameInput name={c.name} taken={nameTaken(c.categoryId)} onRename={name => onRename(c.categoryId, name)} />
+                          : c.name}
+                        {commentButton({ categoryId: c.categoryId, month: null }, true)}
                         {editable && (
                           <span className="bud-plan-pickers">
                             {onType && (
@@ -241,6 +280,10 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
                               <LabelSelect className="chat-proposal-type" labels={labels} value={c.labelId ?? null} name={`Label of ${c.name}`}
                                 onChange={labelId => onLabel(c.categoryId, labelId)} />
                             )}
+                            {stored && (
+                              <RetireActions c={stored} confirming={retiring === c.categoryId} onAsk={() => setRetiring(c.categoryId)}
+                                onKeep={() => setRetiring(null)} onConfirm={() => { setRetiring(null); onRetire!(stored); }} />
+                            )}
                           </span>
                         )}
                       </th>
@@ -251,7 +294,8 @@ export function PlanGrid({ plan, current, saving = false, labels = [], comments,
                         </td>
                       ))}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               );
             })}

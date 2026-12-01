@@ -194,6 +194,9 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
     async setMonthAmounts(id: string, months: string[], cents: number): Promise<void> {
       await call(`/api/budget/categories/${encodeURIComponent(id)}/months`, 'PUT', { months, cents });
     },
+    async renameCategory(id: string, name: string): Promise<void> {
+      await call(`/api/budget/categories/${encodeURIComponent(id)}`, 'PATCH', { name });
+    },
     async setKind(id: string, kind: CategoryKind): Promise<void> {
       await call(`/api/budget/categories/${encodeURIComponent(id)}`, 'PATCH', { kind });
     },

@@ -17,6 +17,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 - **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
 - **Budget comments** — on categories, months and amounts; assistant comments need your approval.
+- **Category editing** — rename, delete or archive categories directly in the budget table.
 
 ### Changed
 
