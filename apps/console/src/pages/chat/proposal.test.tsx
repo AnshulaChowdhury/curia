@@ -30,7 +30,7 @@ describe('ProposalCard', () => {
     const html = renderToStaticMarkup(<ProposalCard {...handlers} outcome={null} error={null} busy={false} proposal={{ id: 'p', expiresAt: '', rows }}
       projection={{ today: { netWorthCents: 10000000, assetsCents: 10000000, debtsCents: 0 }, leftOut: 2, months: [month] }} />);
     for (const text of ['Net worth today', '$100,000.00', '$103,800.00', 'by the end of April 2031', 'If approved', '2 accounts with no CAD balance left out',
-      'Income less expenses', '$3,800.00', 'Net worth at month end', 'aria-label="Type of Pay"', 'Savings &amp; debt paydown']) expect(html).toContain(text);
+      'Net worth at beginning of month', 'Income less expenses', '$3,800.00', 'Net worth at month end', 'aria-label="Type of Pay"', 'Savings &amp; debt paydown']) expect(html).toContain(text);
   });
 
   it('shows only the change when there are no balances, never a made-up net worth', () => {
@@ -38,6 +38,7 @@ describe('ProposalCard', () => {
       projection={{ today: null, leftOut: 0, months: [{ ...month, netWorthCents: null }] }} />);
     for (const text of ['Add balances on the budget Overview', 'Change from today', '$3,800.00']) expect(html).toContain(text);
     expect(html).not.toContain('Net worth at month end');
+    expect(html).not.toContain('Net worth at beginning of month');
     expect(html).not.toContain('$0.00');
   });
 

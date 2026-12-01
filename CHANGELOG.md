@@ -22,6 +22,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Changed
 
+- **Net worth projection** — adds opening balances, starting this month from today’s net worth. (ADR-084)
 - **Budget proposals** — the Budgets page shows them only in the assistant panel.
 - **Budget table** — dense ruled grid with foldable sections, plain amounts, highlighted month.
 - **Budget assistant panel** — tighter spacing and margins, with themed scrollbars.
