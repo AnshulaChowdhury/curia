@@ -112,3 +112,4 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [081](081-proposed-comments-may-name-a-proposed-category.md) | A proposed comment may name a category waiting in the same chat's budget proposal; it is added only once that category exists | Accepted |
 | [082](082-the-owner-may-move-proposed-amounts-to-another-category.md) | The owner may put a proposed row's amounts on another open category before applying; waiting comments follow | Accepted |
 | [083](083-the-owner-may-move-a-proposed-comment-to-another-category.md) | The owner may put a waiting comment on any open category before applying it | Accepted |
+| [084](084-projected-net-worth-includes-what-is-left-of-this-month.md) | Projected net worth starts with this month: today plus budgeted income not yet received, less budget not yet spent, with later months running on from it | Accepted |

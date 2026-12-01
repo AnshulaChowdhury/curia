@@ -107,6 +107,16 @@ export interface BudgetSummary {
   needsYou: { uncategorised: number; guesses: number; overBudget: number };
 }
 
+/** What a month's counted transactions already add up to: the part of its budget the account balances reflect. */
+export interface MonthActuals {
+  month: string;
+  /** Money in and out for each category that has any. */
+  categories: Map<string, { inCents: number; outCents: number }>;
+  /** How many transactions that is, with those that have no category, and how many of those there are. */
+  transactions: number;
+  uncategorised: number;
+}
+
 export interface PeriodCompare {
   /** Money out in the period, in cents. */
   currentCents: number;
@@ -578,6 +588,25 @@ export class BudgetStore {
         uncategorisedSpentCents: Number(l.spent),
       },
       needsYou: { uncategorised: Number(l.uncategorised), guesses: Number(l.guesses), overBudget: categories.filter(c => c.state === 'over' && !c.archived).length },
+    };
+  }
+
+  /** One month's money in and out by category. Transfers are left out, as everywhere the budget counts spending. */
+  async monthActuals(month: string): Promise<MonthActuals> {
+    const { start, end } = monthBounds(month);
+    const { rows } = await this.pool.query<{ category_id: string | null; n: string; loose: string; inn: string; out: string }>(
+      `SELECT category_id, count(*)::text AS n, count(*) FILTER (WHERE source IS NULL)::text AS loose,
+              COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS inn,
+              COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out
+       FROM budget_transactions WHERE txn_date >= $1 AND txn_date < $2 AND ${COUNTED} GROUP BY category_id`,
+      [start, end],
+    );
+    const categories: MonthActuals['categories'] = new Map();
+    for (const r of rows) if (r.category_id) categories.set(r.category_id, { inCents: Number(r.inn), outCents: Number(r.out) });
+    return {
+      month, categories,
+      transactions: rows.reduce((n, r) => n + Number(r.n), 0),
+      uncategorised: rows.reduce((n, r) => n + Number(r.loose), 0),
     };
   }
 

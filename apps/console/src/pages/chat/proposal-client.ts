@@ -19,8 +19,13 @@ export interface ProposedRow {
 export interface CategoryChoice { id: string; name: string }
 export interface Proposal { id: string; rows: ProposedRow[]; expiresAt: string }
 export interface ProjectedMonth { month: string; incomeCents: number; expenseCents: number; changeCents: number; netWorthCents: number | null; empty: boolean }
+/** What is left of the current month: budgeted money the account balances do not reflect yet. */
+export interface CurrentMonth {
+  month: string; incomeCents: number; expenseCents: number; changeCents: number; netWorthCents: number | null;
+  transactions: number; uncategorised: number;
+}
 /** Where net worth heads if the waiting proposal is approved, worked out by the server. */
-export interface Projection { today: { netWorthCents: number; assetsCents: number; debtsCents: number } | null; leftOut: number; months: ProjectedMonth[] }
+export interface Projection { today: { netWorthCents: number; assetsCents: number; debtsCents: number } | null; leftOut: number; thisMonth?: CurrentMonth; months: ProjectedMonth[] }
 export interface Waiting {
   proposal: Proposal | null; projection: Projection | null;
   /** The categories a row's amounts can be put on. */

@@ -1,12 +1,12 @@
 {
   "name": "budget-net-worth",
-  "description": "The owner's net worth today (totals from their account balances) and projected month by month if the budget as it stands holds. Use these figures; do not calculate your own. Read-only. With `labels`, today is the accounts carrying one and each month gives income less expenses for the categories carrying one; there is no projected net worth for a label.",
-  "version": "0.2.0",
+  "description": "The owner's net worth today (totals from their account balances) and projected to the end of this month and month by month after, if the budget as it stands holds. Use these figures; do not calculate your own. Read-only. With `labels`, today is the accounts carrying one and each month gives income less expenses for the categories carrying one; there is no projected net worth for a label.",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
     "labels": "string[]? (label names the owner made, such as a person or Joint; an unknown one is refused with the list)",
-    "months": "number? (1 to 24, starting next month; defaults to 6)"
+    "months": "number? (1 to 24 months after this one; defaults to 6)"
   },
   "outputs": {
     "labelFilter": "object? (today counts labelled accounts; months count labelled categories)",
@@ -14,6 +14,7 @@
     "currency": "CAD",
     "today": "object? (netWorth, assets, debts; null when there are no balances)",
     "accountsLeftOut": "number",
+    "thisMonth": "object? (what is still expected this month and net worth at its end; not given with labels)",
     "months": "array (month, income, expenses, changeFromToday, netWorthAtMonthEnd)",
     "assumptions": "string"
   },

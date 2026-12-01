@@ -120,18 +120,29 @@ export interface ProjectionForAgent {
   /** From the account balances on the Overview; null when there are none. */
   today: { netWorth: number; assets: number; debts: number } | null;
   accountsLeftOut: number;
+  /** What is left of the current month, which the later months run on from. */
+  thisMonth?: {
+    month: string; incomeStillExpected: number; spendingStillExpected: number; changeFromToday: number;
+    netWorthAtMonthEnd: number | null; transactionsSoFar: number; uncategorisedTransactions: number;
+  };
   months: Array<{ month: string; income: number; expenses: number; changeFromToday: number; netWorthAtMonthEnd: number | null; nothingBudgeted?: true }>;
   assumptions: string;
 }
 
 export const PROJECTION_ASSUMPTIONS =
-  'Today\'s balances plus income minus expenses, from next month. Savings and debt repayment are money kept. No interest, investment growth or change in property value.';
+  'Today\'s balances, plus this month\'s budgeted income not yet received and less its budgeted expenses not yet spent, then income minus expenses each month after. This month is only right when its transactions are imported and categorised: otherwise amounts can be counted twice. Savings and debt repayment are money kept. No interest, investment growth or change in property value.';
 
 export function projectionForAgent(p: Projection): ProjectionForAgent {
   return {
     currency: 'CAD',
     today: p.today && { netWorth: dollars(p.today.netWorthCents), assets: dollars(p.today.assetsCents), debts: dollars(p.today.debtsCents) },
     accountsLeftOut: p.leftOut,
+    ...(p.thisMonth ? { thisMonth: {
+      month: p.thisMonth.month, incomeStillExpected: dollars(p.thisMonth.incomeCents), spendingStillExpected: dollars(p.thisMonth.expenseCents),
+      changeFromToday: dollars(p.thisMonth.changeCents),
+      netWorthAtMonthEnd: p.thisMonth.netWorthCents === null ? null : dollars(p.thisMonth.netWorthCents),
+      transactionsSoFar: p.thisMonth.transactions, uncategorisedTransactions: p.thisMonth.uncategorised,
+    } } : {}),
     months: p.months.map(m => ({
       month: m.month, income: dollars(m.incomeCents), expenses: dollars(m.expenseCents), changeFromToday: dollars(m.changeCents),
       netWorthAtMonthEnd: m.netWorthCents === null ? null : dollars(m.netWorthCents), ...(m.empty ? { nothingBudgeted: true as const } : {}),

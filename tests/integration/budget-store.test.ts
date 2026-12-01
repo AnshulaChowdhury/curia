@@ -40,6 +40,22 @@ describeIf('budget store', () => {
   beforeEach(wipe);
   afterAll(async () => { await wipe(); await pool.end(); });
 
+  it('adds up a month by category for what is still to come, leaving out transfers', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const pay = await store.createCategory({ name: 'T-Pay', kind: 'income' });
+    await store.addTransactions([
+      txn({ categoryId: food.id, source: 'you' }), txn({ categoryId: food.id, source: 'you', amountCents: 400, description: 'refund' }),
+      txn({ categoryId: pay.id, source: 'you', amountCents: 100000, description: 'pay' }), txn({ description: 'loose', amountCents: -300 }),
+      txn({ description: 'moved', amountCents: -70000 }), txn({ description: 'next month', date: '2031-04-01', categoryId: food.id, source: 'you' }),
+    ]);
+    const moved = (await store.listTransactions({ month: '2031-03' })).find(t => t.description === 'moved')!;
+    await new TransferStore(pool, store).label(moved.id, { account: null });
+    const done = await store.monthActuals('2031-03');
+    expect(done).toMatchObject({ month: '2031-03', transactions: 4, uncategorised: 1 });
+    expect(done.categories).toEqual(new Map([[food.id, { inCents: 400, outCents: 2500 }], [pay.id, { inCents: 100000, outCents: 0 }]]));
+    await expect(store.monthActuals('2031-13')).rejects.toMatchObject({ kind: 'invalid' });
+  });
+
   it('budgets by month, falling back to the usual amount, and counts only spending in the summary', async () => {
     const food = await store.createCategory({ name: 'T-Food', monthlyCents: 10000 });
     const pay = await store.createCategory({ name: 'T-Pay', kind: 'income' });

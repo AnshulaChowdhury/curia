@@ -41,6 +41,35 @@ const monthName = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number
 
 const shortMonth = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)).toLocaleDateString(undefined, { year: 'numeric', month: 'short', timeZone: 'UTC' });
 
+describe('PlanGrid net worth for this month', () => {
+  const thisMonth = { month: '2031-04', incomeCents: 20000, expenseCents: 70000, changeCents: -50000, netWorthCents: 950000, transactions: 4, uncategorised: 0 };
+  const from = (over: Partial<typeof thisMonth> = {}, months = [{ month: '2031-05', incomeCents: 500000, expenseCents: 210000, changeCents: 240000, netWorthCents: 1240000, empty: false }]) =>
+    ({ ...plan, projection: { ...plan.projection!, thisMonth: { ...thisMonth, ...over }, months } });
+  const row = (host: HTMLElement, name: string) => [...host.querySelectorAll('tfoot tr')].find(r => r.querySelector('th')!.textContent === name)!;
+
+  const texts = (host: HTMLElement, name: string) => [...row(host, name).querySelectorAll('td')].map(td => td.textContent);
+
+  it('opens this month at today’s net worth, adds what is still to come, and carries each end into the next month', () => {
+    const { host } = show({ plan: from() });
+    expect(texts(host, 'Net worth at beginning of month')).toEqual(['—', '10,000', '9,500']);
+    expect(texts(host, 'Income less expenses')).toEqual(['—', '-500', '2,900']);
+    expect(texts(host, 'Net worth at month end')).toEqual(['—', '9,500', '12,400']);
+    expect(row(host, 'Net worth at beginning of month').querySelectorAll('td')[1]!.title).toBe('Net worth today');
+    expect(row(host, 'Income less expenses').querySelectorAll('td')[1]!.title).toBe('Still to come this month: $200.00 in, $700.00 out');
+    expect(host.textContent).toContain('budgeted income not yet received');
+    expect(host.textContent).not.toContain('counted twice');
+  });
+
+  it('shows it when this is the last month, and says why it may be off', () => {
+    const { host, rerender } = show({ plan: from({ uncategorised: 2 }, []) });
+    expect(host.textContent).toContain('projected $9,500.00');
+    expect(row(host, 'Net worth at month end').textContent).toContain('9,500');
+    expect(host.textContent).toContain('2 transactions this month have no category, so amounts may be counted twice.');
+    rerender({ plan: from({ transactions: 0 }) });
+    expect(host.textContent).toContain('No transactions for this month yet');
+  });
+});
+
 describe('PlanGrid', () => {
   it('shows amounts plainly in their boxes, and saves one typed with or without commas', () => {
     const { host, onSet } = show();

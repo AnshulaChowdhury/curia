@@ -4581,7 +4581,7 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-table.bud-plan tfoot tr:first-child > * { border-top: 1px solid var(--app-primary); }
 .bud-table.bud-plan tfoot tr > * { height: 28px; }
 
-@media (min-width: 601px) { .bud-table.bud-plan tbody .bud-plan-total th { white-space: nowrap; } }
+@media (min-width: 601px) { .bud-table.bud-plan tbody .bud-plan-total th, .bud-table.bud-plan tfoot th { white-space: nowrap; } }
 /* On a phone the pinned names give up width to the months. */
 @media (max-width: 600px) {
   .bud-table.bud-plan tbody th, .bud-table.bud-plan tfoot th { min-width: 130px; max-width: 150px; }
@@ -4623,7 +4623,7 @@ table.records-table tbody tr.active td { background: transparent; }
    through between its lines. */
 .chat-proposal tfoot { position: sticky; bottom: 0; z-index: 4; background: var(--app-card); box-shadow: 0 -1px 0 var(--app-primary); }
 .chat-proposal tfoot th, .chat-proposal tfoot td { height: 24px; padding: 2px 10px 2px 0; background: var(--app-card); border: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.chat-proposal tfoot th { position: sticky; left: 0; z-index: 1; text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--app-fg); white-space: nowrap; }
+.chat-proposal tfoot th { position: sticky; left: 0; z-index: 1; min-width: 150px; text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--app-fg); white-space: normal; }
 
 /* The assistant at work: Moonray loader, current step, steps so far */
 .chat-working { align-self: flex-start; display: flex; flex-direction: column; gap: 8px; max-width: 100%; padding: 12px 16px; background: var(--app-card); border: 1px solid var(--app-border); border-radius: 12px; color: var(--app-fg); }
