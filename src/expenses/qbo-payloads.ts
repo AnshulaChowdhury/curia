@@ -48,13 +48,16 @@ export interface QboEntry {
   Balance?: number;
   VendorRef?: { value?: string };
   DepartmentRef?: { value?: string };
+  CurrencyRef?: { value?: string };
   CheckPayment?: { BankAccountRef?: { value?: string } };
   CreditCardPayment?: { CCAccountRef?: { value?: string } };
   Line?: Array<{
     Amount?: number;
     DetailType?: string;
     LinkedTxn?: Array<{ TxnId?: string; TxnType?: string }>;
-    AccountBasedExpenseLineDetail?: { AccountRef?: { value?: string }; TaxCodeRef?: { value?: string }; ClassRef?: { value?: string } };
+    AccountBasedExpenseLineDetail?: {
+      AccountRef?: { value?: string }; TaxCodeRef?: { value?: string }; ClassRef?: { value?: string }; TaxInclusiveAmt?: number;
+    };
   }>;
 }
 
@@ -75,6 +78,8 @@ export const payloadHash = (payload: unknown): string => digest(JSON.stringify(o
 
 /** The text that shows an entry in QuickBooks is the one Curia sent under this reference. */
 export const marker = (key: string): string => `[curia:${key}]`;
+/** The reference an entry's marker names, if it carries one. */
+export const markerKey = (memo: string | undefined): string | null => /\[curia:([^\]]+)\]/.exec(memo ?? '')?.[1] ?? null;
 
 /**
  * Reference numbers are at most 21 characters. They are how an entry is found again; whether QuickBooks itself refuses a
@@ -132,16 +137,43 @@ export function billPaymentPayload(input: {
 
 type Lines = NonNullable<QboEntry['Line']>;
 
+/** Bank amounts are in Canadian dollars, so an entry in another currency is not the one sent. */
+const CURRENCY = 'CAD';
+
+const REFS = ['AccountRef', 'TaxCodeRef', 'ClassRef'] as const;
+/** The lines in any order, each as its choices (and amount, where given). One that is not reported back differs. */
+const asSet = (lines: Array<{ detail: Lines[number]['AccountBasedExpenseLineDetail']; cents: number | null }>): string =>
+  lines.map(l => [...REFS.map(k => l.detail?.[k]?.value ?? 'none'), l.cents ?? ''].join('|')).sort().join(';');
+
 /**
- * Whether the lines are booked as sent, in any order. Amounts are left to the total (QuickBooks may report a line net of
- * tax), and a choice QuickBooks does not report back is not held against it.
+ * How the lines differ from those sent. Amounts are compared when QuickBooks gives them with tax included: its own
+ * tax-inclusive figure on every line, or line amounts that add up to the total. Net amounts are left to the total. With a
+ * refund among the lines, net amounts can add up to the total too, so the sum says nothing then.
  */
-function sameCoding(held: Lines, sent: BillPayload['Line']): boolean {
-  const keys = ['AccountRef', 'TaxCodeRef', 'ClassRef'] as const;
-  const reported = keys.filter(k => held.every(l => l.AccountBasedExpenseLineDetail?.[k]?.value !== undefined));
-  const code = (detail: Lines[number]['AccountBasedExpenseLineDetail']): string => reported.map(k => detail?.[k]?.value).join('|');
-  const left = sent.map(l => code(l.AccountBasedExpenseLineDetail)).sort();
-  return held.map(l => code(l.AccountBasedExpenseLineDetail)).sort().every((c, i) => c === left[i]);
+function lineProblem(held: Lines, sent: BillPayload['Line'], expectedCents: number): string | null {
+  const inclusive = held.every(l => !!l.AccountBasedExpenseLineDetail?.TaxInclusiveAmt);
+  const untaxed = sent.every(l => l.Amount >= 0) && held.reduce((sum, l) => sum + cents(l.Amount), 0) === expectedCents;
+  const coding = (amounts: boolean) => ({
+    held: asSet(held.map(l => ({
+      detail: l.AccountBasedExpenseLineDetail,
+      cents: amounts ? cents(inclusive ? l.AccountBasedExpenseLineDetail!.TaxInclusiveAmt : l.Amount) : null,
+    }))),
+    sent: asSet(sent.map(l => ({ detail: l.AccountBasedExpenseLineDetail, cents: amounts ? cents(l.Amount) : null }))),
+  });
+  const plain = coding(false);
+  if (plain.held !== plain.sent) return 'an account, tax code or class differs';
+  const priced = coding(true);
+  return (inclusive || untaxed) && priced.held !== priced.sent ? 'an amount on a line differs' : null;
+}
+
+/** How an entry's reference, memo or currency differ: the first two are how it is found again. */
+function identityProblems(entry: QboEntry, sent: { DocNumber: string; PrivateNote: string }): string[] {
+  const problems: string[] = [];
+  if (entry.DocNumber !== sent.DocNumber) problems.push('its reference number differs');
+  if (markerKey(entry.PrivateNote) !== markerKey(sent.PrivateNote)) problems.push('its memo no longer carries Curia’s marker');
+  const currency = entry.CurrencyRef?.value;
+  if (currency !== undefined && currency !== CURRENCY) problems.push(`it is in ${currency}, not ${CURRENCY}`);
+  return problems;
 }
 
 /** What a bill payment pays, by bill id. */
@@ -164,7 +196,11 @@ export function billProblem(entry: QboEntry, sent: BillPayload, expectedCents: n
   if (entry.TxnDate !== undefined && entry.TxnDate !== sent.TxnDate) problems.push(`it is dated ${entry.TxnDate}, not ${sent.TxnDate}`);
   const lines = (entry.Line ?? []).filter(l => l.DetailType === 'AccountBasedExpenseLineDetail');
   if (lines.length !== sent.Line.length) problems.push(`it has ${lines.length} expense lines, not ${sent.Line.length}`);
-  else if (!sameCoding(lines, sent.Line)) problems.push('an account, tax code or class differs');
+  else {
+    const line = lineProblem(lines, sent.Line, expectedCents);
+    if (line) problems.push(line);
+  }
+  problems.push(...identityProblems(entry, sent));
   return problems.length ? `In QuickBooks ${problems.join(', and ')}` : null;
 }
 
@@ -175,11 +211,12 @@ export function paymentProblem(entry: QboEntry, sent: BillPaymentPayload): strin
   if (entry.VendorRef?.value !== sent.VendorRef.value) problems.push('its vendor differs');
   if (entry.TxnDate !== undefined && entry.TxnDate !== sent.TxnDate) problems.push(`it is dated ${entry.TxnDate}, not ${sent.TxnDate}`);
   const from = entry.CheckPayment?.BankAccountRef?.value ?? entry.CreditCardPayment?.CCAccountRef?.value;
-  if (from !== undefined && from !== (sent.CheckPayment?.BankAccountRef ?? sent.CreditCardPayment?.CCAccountRef)?.value) {
+  if (from !== (sent.CheckPayment?.BankAccountRef ?? sent.CreditCardPayment?.CCAccountRef)?.value) {
     problems.push('it was paid from another account');
   }
   const paid = paidByBill(entry);
   if (sent.Line.some(l => paid.get(l.LinkedTxn[0]!.TxnId) !== cents(l.Amount))) problems.push('it does not pay these bills by these amounts');
+  problems.push(...identityProblems(entry, sent));
   return problems.length ? `In QuickBooks ${problems.join(', and ')}` : null;
 }
 

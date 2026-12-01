@@ -12,9 +12,9 @@ Mac mini ── POST /books/batches/:id/results ▶ Curia (posted / manual / fai
 ## Rules
 
 - A row applied to a company expense report is **held** ([expense reports](expense-reports.md)): it cannot be approved, `GET /books/batches/approved` leaves it out, a re-push does not change it, and it no longer counts as waiting for review. Removing the payment releases it.
-- A row is stored exactly as pushed (`data`). The owner's changes live in `edits` (only `category`, `tax_code`, `location`, `class`, `payee`; text up to 200 characters) and are merged over `data` when read. Pushing the same batch id again adds new rows and refreshes the report, but never touches an edit, a decision or a result; a row's pushed data is refreshed only while it is still pending and not posted.
+- A row is stored exactly as pushed (`data`). The owner's changes live in `edits` (only `category`, `tax_code`, `location`, `class`, `payee`; text up to 200 characters) and are merged over `data` when read. Pushing the same batch id again adds new rows and refreshes the report, but never touches an edit, a decision or a result; a row's pushed data is refreshed only while it is still pending and not posted. A row repaying an expense report keeps its data, except `qbo_status`.
 - Decision per row: `pending`, `approved`, `skipped`. A row with an open `needs_category`, `row_error`, `unpaired_transfer`, `amount_differs` or `date_differs` flag cannot be approved while it has no category. Approving several rows is all or nothing.
-- The agent only receives rows that are approved and have no result yet. Results: `posted` is final and locks the row (no edit, decision change or second result); `failed` and `manual` send the row back to pending with the message shown; `skipped` closes it. Approving a row again clears an earlier failed or manual result.
+- The agent only receives rows that are approved and have no result yet. Results: `posted` is final and locks the row (no edit, decision change or second result), and is recorded for any row the agent was handed, even if the approval has been undone; `failed` and `manual` send the row back to pending with the message shown; `skipped` closes it. Approving a row again clears an earlier failed or manual result.
 - Row text comes from bank files and is untrusted: it is stored and returned as JSON and shown as plain text, never as HTML.
 
 ## Routes
@@ -25,7 +25,7 @@ Books token (`Authorization: Bearer <books token>`, same token as `/books/qbo/*`
 |---|---|---|
 | `POST /books/batches` | `{batch: {batch_id, revision, rows: [...]}, report: {...}}`, up to 2000 rows and 2 MB; `batch_id` is 8 to 64 hex characters; every row needs string `id`, `amount`, `date`, `description` | `{ok, rows}` |
 | `GET /books/batches/approved` | | `{batches: [{batch_id, rows: [row with edits merged, id included]}]}` |
-| `POST /books/batches/:id/results` | `{results: {rowId: {status: posted\|manual\|failed\|skipped, qbo_id?, entity?, message?}}}` | `{ok, recorded, ignored: [rowIds]}` (ignored: not approved, already reported, or unknown) |
+| `POST /books/batches/:id/results` | `{results: {rowId: {status: posted\|manual\|failed\|skipped, qbo_id?, entity?, message?}}}` | `{ok, recorded, ignored: [rowIds]}` (ignored: never handed over, already reported, or unknown) |
 
 Signed-in owner (session cookie or bootstrap secret):
 

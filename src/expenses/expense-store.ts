@@ -484,21 +484,20 @@ export class ExpenseStore {
     });
   }
 
-  async report(id: string): Promise<ReportDetail> {
-    const { row, summary } = await this.summaryIn(this.pool, id);
-    const [lines, bill, payments] = await Promise.all([
-      this.linesIn(this.pool, id),
-      this.pool.query<SendRow>(`SELECT ${sendColumns('s')} FROM expense_sends s WHERE s.report_id = $1`, [id]),
-      this.pool.query<SendRow & {
-        id: string; amount_cents: string; paid_on: string; note: string; batch_id: string | null; row_id: string | null;
-        account: string | null; description: string | null; bank_cents: string | null; booked_note: string | null;
-      }>(
-        `SELECT p.id, p.amount_cents::text, p.paid_on::text, p.note, b.batch_id, b.row_id, b.account, b.description,
-                b.amount_cents::text AS bank_cents, b.booked_note, ${sendColumns('s')}
-         FROM expense_payments p LEFT JOIN expense_bank_payments b ON b.id = p.bank_payment_id
-         LEFT JOIN expense_sends s ON s.id = p.send_id
-         WHERE p.report_id = $1 ORDER BY p.paid_on, p.created_at, p.id`, [id]),
-    ]);
+  /** One report. A caller already in a transaction passes its connection, so that no other is needed meanwhile. */
+  async report(id: string, db: DbPool | DbPoolClient = this.pool): Promise<ReportDetail> {
+    const { row, summary } = await this.summaryIn(db, id);
+    const lines = await this.linesIn(db, id);
+    const bill = await db.query<SendRow>(`SELECT ${sendColumns('s')} FROM expense_sends s WHERE s.report_id = $1`, [id]);
+    const payments = await db.query<SendRow & {
+      id: string; amount_cents: string; paid_on: string; note: string; batch_id: string | null; row_id: string | null;
+      account: string | null; description: string | null; bank_cents: string | null; booked_note: string | null;
+    }>(
+      `SELECT p.id, p.amount_cents::text, p.paid_on::text, p.note, b.batch_id, b.row_id, b.account, b.description,
+              b.amount_cents::text AS bank_cents, b.booked_note, ${sendColumns('s')}
+       FROM expense_payments p LEFT JOIN expense_bank_payments b ON b.id = p.bank_payment_id
+       LEFT JOIN expense_sends s ON s.id = p.send_id
+       WHERE p.report_id = $1 ORDER BY p.paid_on, p.created_at, p.id`, [id]);
     return {
       ...summary,
       ownVendor: row.status === 'draft' && row.vendor_id !== null,

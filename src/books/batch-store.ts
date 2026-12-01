@@ -222,6 +222,8 @@ export class BatchStore {
   /**
    * Stores a pushed batch. Pushing the same batch id again updates the report, adds new rows, and refreshes a row's
    * pushed data only while that row is still pending and not posted; edits, decisions and results are never touched.
+   * A row repaying an expense report keeps its data, except what the books run now says about it in QuickBooks, which
+   * is checked before its payment is sent there.
    */
   async upsertBatch(batchId: string, report: Record<string, unknown>, rows: PushedRow[]): Promise<number> {
     await locked(this.pool, async db => {
@@ -239,6 +241,15 @@ export class BatchStore {
                AND COALESCE(books_batch_rows.result->>'status', '') <> 'posted'
                AND books_batch_rows.data IS DISTINCT FROM EXCLUDED.data
                AND NOT books_row_held(books_batch_rows.batch_id, books_batch_rows.row_id, books_batch_rows.data)`,
+          [batchId, JSON.stringify(rows)],
+        );
+        await db.query(
+          `UPDATE books_batch_rows r SET data = jsonb_set(r.data, '{qbo_status}', n -> 'qbo_status')
+             FROM jsonb_array_elements($2::jsonb) AS n
+            WHERE r.batch_id = $1 AND r.row_id = n ->> 'id' AND n ? 'qbo_status'
+              AND r.data -> 'qbo_status' IS DISTINCT FROM n -> 'qbo_status'
+              AND r.data ->> 'amount' = n ->> 'amount' AND r.data ->> 'account' = n ->> 'account'
+              AND books_row_held(r.batch_id, r.row_id, r.data)`,
           [batchId, JSON.stringify(rows)],
         );
       }
@@ -420,6 +431,8 @@ export class BatchStore {
   /**
    * Records what the agent did with each row. 'posted' is final and locks the row. 'failed' and 'manual' send the row
    * back to pending so a person sees it. 'skipped' (the agent left it alone, e.g. already in QuickBooks) closes it.
+   * 'posted' is recorded for any row the agent was handed, even if the approval has been undone since: the entry is in
+   * QuickBooks whatever Curia now says, and an expense repayment applied from that row must know.
    */
   async recordResults(batchId: string, results: unknown): Promise<{ recorded: number; ignored: string[] }> {
     if (!isObject(results)) throw new BatchError('results must be an object');
@@ -445,16 +458,18 @@ export class BatchStore {
     let recorded = 0;
     const ignored: string[] = [];
     for (const [rowId, res] of clean) {
-      const upd = await this.pool.query(
+      const upd = await locked(this.pool, db => db.query(
         `UPDATE books_batch_rows
             SET result = $3::jsonb,
                 decision = CASE WHEN $4::text IN ('failed', 'manual') THEN 'pending'
-                                WHEN $4::text = 'skipped' THEN 'skipped' ELSE decision END
-          WHERE batch_id = $1 AND row_id = $2 AND decision = 'approved' AND result IS NULL`,
+                                WHEN $4::text = 'skipped' THEN 'skipped' ELSE 'approved' END
+          WHERE batch_id = $1 AND row_id = $2
+            AND ((decision = 'approved' AND result IS NULL)
+              OR ($4::text = 'posted' AND offered_at IS NOT NULL AND COALESCE(result ->> 'status', '') <> 'posted'))`,
         [batchId, rowId, JSON.stringify(res), res.status],
-      );
+      ));
       if ((upd.rowCount ?? 0) > 0) recorded += 1;
-      else ignored.push(rowId);                       // not approved, already reported, or unknown: left alone
+      else ignored.push(rowId);                       // never handed over, already reported, or unknown: left alone
     }
     return { recorded, ignored };
   }

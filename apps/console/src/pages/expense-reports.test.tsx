@@ -194,7 +194,7 @@ const sent = (over: Partial<SendInfo> = {}): SendInfo =>
 const preview = (over: Partial<SendPreview> = {}): SendPreview => ({
   kind: 'bill', company: 'Invented Company', environment: 'production', vendor: 'Invented Person', date: '2031-03-20', docNumber: 'CE-7-abc',
   totalCents: 12_500, lines: [{ text: '2031-03-20 Hardware · Supplies', amountCents: 12_500 }], payload: { DocNumber: 'CE-7-abc' }, hash: 'h1',
-  blockers: [], warnings: [], notes: [], accounts: [], accountId: null, links: [], ...over,
+  blockers: [], warnings: [], notes: [], location: null, bank: null, accounts: [], accountId: null, links: [], ...over,
 });
 
 describe('sending to QuickBooks', () => {
@@ -251,7 +251,12 @@ describe('sending to QuickBooks', () => {
     const accounts = [{ id: '35', name: 'Chequing', card: false }];
     const previewPayment = vi.fn(async (_id: string, _pid: string, accountId: string | null) => preview({
       kind: 'bill_payment', accounts, accountId, hash: accountId ? 'h2' : null, payload: accountId ? {} : null,
-      blockers: accountId ? [] : ['Choose the account it was paid from'], links: [{ qboId: '77', date: '2031-04-05', totalCents: 4_000, docNumber: '' }],
+      blockers: accountId ? [] : ['Choose the account it was paid from'],
+      bank: { account: 'x-chequing', date: '2031-04-05', description: 'Invented transfer', amountCents: 6_000 },
+      links: [{
+        qboId: '77', date: '2031-04-09', totalCents: 4_000, docNumber: '', account: 'Chequing', bills: [{ reportNumber: 7, amountCents: 4_000 }],
+        warnings: [{ kind: 'link_date', message: 'It is dated 2031-04-09' }],
+      }],
     }));
     const unsent = () => submitted({ bill: sent(), payments: [payment], paidCents: 4_000, outstandingCents: 8_500 });
     const sendPayment = vi.fn(async () => unsent());
@@ -267,8 +272,15 @@ describe('sending to QuickBooks', () => {
     await click('Send bill payment to QuickBooks');
     expect(sendPayment).toHaveBeenCalledWith('r1', 'p1', '35', 'h2', []);
     await click(look);
+    expect(host.textContent).toContain('From the bank payment of $60.00 on 2031-04-05');
+    expect(host.textContent).toContain('Chequing');
+    expect(host.textContent).toContain('Pays $40.00 of report #7');
+    // An entry that differs is linked only once that is ticked.
+    const link = () => host.querySelector<HTMLButtonElement>('button[aria-label="Link QuickBooks entry 77"]')!;
+    expect(link().disabled).toBe(true);
+    await act(async () => { host.querySelector<HTMLInputElement>('.exp-link input[type="checkbox"]')!.click(); });
     await click('Link QuickBooks entry 77');
-    expect(linkPayment).toHaveBeenCalledWith('r1', 'p1', '77');
+    expect(linkPayment).toHaveBeenCalledWith('r1', 'p1', '77', null, ['link_date']);
   });
 });
 

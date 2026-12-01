@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { QboSelect } from './QboSelect.js';
 import { formatCents } from './budget-utils.js';
-import { SEND_LABEL, type SendInfo, type SendPreview, type SendStatus } from './expense-data.js';
+import { SEND_LABEL, type LinkChoice, type SendInfo, type SendPreview, type SendStatus } from './expense-data.js';
 
 const PILL: Record<SendStatus, string> = { sending: 'pending', unclear: 'blocked', sent: 'confirmed', mismatch: 'failed', gone: 'cancelled' };
 const WHAT: Record<SendPreview['kind'], string> = { bill: 'bill', bill_payment: 'bill payment' };
@@ -37,9 +37,33 @@ export function SendState({ send, what, busy, onSettle }: {
   );
 }
 
+/** One entry already in QuickBooks. Where it differs from the payment here, that is ticked before it can be linked. */
+function Link({ link, busy, onLink }: { link: LinkChoice; busy: boolean; onLink: (confirm: string[]) => void }) {
+  const [checked, setChecked] = useState(false);
+  const differs = link.warnings.length > 0;
+  return (
+    <li className="exp-link">
+      <div className="bud-mini-row">
+        <span>
+          {link.date} · {formatCents(link.totalCents)} · {link.account ?? 'account not shown'}{link.docNumber ? ` · ${link.docNumber}` : ''} · QuickBooks entry {link.qboId}
+        </span>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy || (differs && !checked)}
+          onClick={() => onLink(link.warnings.map(w => w.kind))} aria-label={`Link QuickBooks entry ${link.qboId}`}>Link this one</button>
+      </div>
+      <p className="bud-hint">Pays {link.bills.map(b => `${formatCents(b.amountCents)} of report #${b.reportNumber}`).join(', ')}.</p>
+      {differs && (
+        <label className="bud-check">
+          <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} />
+          <span>{link.warnings.map(w => `${w.message}.`).join(' ')} It is still this payment.</span>
+        </label>
+      )}
+    </li>
+  );
+}
+
 export function Preview({ preview, busy, onSend, onAccount, onLink, onCancel }: {
   preview: SendPreview; busy: boolean; onSend: (confirm: string[]) => void; onAccount: (accountId: string | null) => void;
-  onLink: (qboId: string) => void; onCancel: () => void;
+  onLink: (qboId: string, confirm: string[]) => void; onCancel: () => void;
 }) {
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const what = WHAT[preview.kind];
@@ -55,8 +79,14 @@ export function Preview({ preview, busy, onSend, onAccount, onLink, onCancel }: 
       </p>
       <p className="bud-hint">
         {preview.vendor} · dated {preview.date} · reference {preview.docNumber}
+        {preview.location ? ` · location ${preview.location}` : ''}
         {preview.kind === 'bill' ? ' · amounts include sales tax' : ''}
       </p>
+      {preview.bank && (
+        <p className="bud-hint">
+          From the bank payment of {formatCents(preview.bank.amountCents)} on {preview.bank.date} · {preview.bank.account} · {preview.bank.description}
+        </p>
+      )}
       {preview.kind === 'bill_payment' && (
         <label className="bud-field exp-account">
           <span>Paid from</span>
@@ -76,16 +106,11 @@ export function Preview({ preview, busy, onSend, onAccount, onLink, onCancel }: 
           <h3 className="exp-sub">Already in QuickBooks?</h3>
           <p className="bud-hint">These payments pay the same bills, by at least these amounts. Linking records one here and sends nothing.</p>
           <ul className="bud-list">
-            {preview.links.map(l => (
-              <li key={l.qboId} className="bud-mini-row">
-                <span>{l.date} · {formatCents(l.totalCents)}{l.docNumber ? ` · ${l.docNumber}` : ''} · QuickBooks entry {l.qboId}</span>
-                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onLink(l.qboId)}
-                  aria-label={`Link QuickBooks entry ${l.qboId}`}>Link this one</button>
-              </li>
-            ))}
+            {preview.links.map(l => <Link key={l.qboId} link={l} busy={busy} onLink={confirm => onLink(l.qboId, confirm)} />)}
           </ul>
         </>
       )}
+      {ready && preview.warnings.length > 0 && <h3 className="exp-sub">Before you send</h3>}
       {ready && preview.warnings.map(w => (
         <label key={w.kind} className="bud-check">
           <input type="checkbox" checked={!!ticked[w.kind]} onChange={e => setTicked({ ...ticked, [w.kind]: e.target.checked })} />

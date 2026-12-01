@@ -4668,6 +4668,7 @@ table.records-table tbody tr.active td { background: transparent; }
 .exp-preview { border-color: var(--app-primary); }
 .exp-preview p { margin: 0; }
 .exp-account { max-width: 320px; }
+.exp-link { display: flex; flex-direction: column; gap: 6px; }
 .exp-payload { margin: 0; max-height: 320px; overflow: auto; padding: 10px 12px; background: var(--app-bg-sunken); border-radius: 6px; font-size: 12px; line-height: 1.5; }
 @media (max-width: 900px) { .exp-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
