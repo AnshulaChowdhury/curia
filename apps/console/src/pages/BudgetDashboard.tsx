@@ -79,7 +79,7 @@ export function SpendingPanel({ data }: { data: DashboardData }) {
           ))}
         </div>
         <SpendingChart months={inRange(trend.months, range, trend.asOf)} />
-        <p className="bud-hint">Includes transfers between your own accounts and card or loan payments.</p>
+        <p className="bud-hint">Transfers you have labelled are left out. Any not yet labelled, including card and loan payments, are counted.</p>
       </div>
     </section>
   );
@@ -166,6 +166,36 @@ export function StatusColumn({ data, column }: { data: DashboardData; column: Co
           </ul>
           <a className="bud-col-more" href="/budget/budgets">{categories.length > SHOWN ? `View all ${categories.length} →` : 'Edit budgets →'}</a>
         </>
+      )}
+    </section>
+  );
+}
+
+/** What was planned for each savings category and what was saved, this month and this year so far. */
+const share = (saved: number, planned: number): number => Math.round(Math.min(Math.max(saved / planned, 0), 1) * 100);
+export function SavingsPanel({ data }: { data: DashboardData }) {
+  const savings = data.savings;
+  if (!savings || savings.categories.length === 0) return null;
+  const against = (saved: number, planned: number | null) => (planned === null ? `${formatCents(saved)} saved` : `${formatCents(saved)} of ${formatCents(planned)} planned`);
+  return (
+    <section className="dash-card" aria-labelledby="bud-savings-h">
+      <h2 id="bud-savings-h" className="dash-card-title">Savings</h2>
+      <ul className="bud-list">
+        {savings.categories.map(c => (
+          <li key={c.categoryId} className="bud-mini">
+            <div className="bud-mini-row"><span className="bud-name">{c.name}</span><span className="bud-num">{against(c.savedCents, c.plannedCents)}</span></div>
+            {!!c.plannedCents && (
+              <div className="bud-bar" role="progressbar" aria-label={`${c.name}: ${against(c.savedCents, c.plannedCents)}`}
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={share(c.savedCents, c.plannedCents)}>
+                <div className="bud-bar-fill" style={{ width: `${share(c.savedCents, c.plannedCents)}%` }} />
+              </div>
+            )}
+            <span className="bud-hint">This year: {against(c.yearSavedCents, c.yearPlannedCents || null)}.{c.accounts.length ? ` Counts ${c.accounts.join(', ')}.` : ''}</span>
+          </li>
+        ))}
+      </ul>
+      {savings.categories.every(c => c.accounts.length === 0) && (
+        <p className="bud-hint">Choose the accounts that count towards each savings category on the <a href="/budget/budgets">Budgets</a> tab.</p>
       )}
     </section>
   );

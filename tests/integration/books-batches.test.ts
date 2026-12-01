@@ -14,6 +14,8 @@ import { ExpenseSender, SETTLE_MS, type SendPreview } from '../../src/expenses/q
 import type { QboLists } from '../../src/expenses/qbo-lists.js';
 import { QboApiError } from '../../src/quickbooks/qbo-connection.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
+import { BudgetStore } from '../../src/budget/budget-store.js';
+import { TransferStore } from '../../src/budget/transfer-store.js';
 
 const { Pool } = pg;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -601,6 +603,22 @@ describeIf('company expense reports', () => {
         ]);
         expect(both.filter(r => r.status === 'fulfilled')).toHaveLength(1);
       }
+    });
+  });
+
+  describe('transfers', () => {
+    it('keeps a transaction on a submitted report from being labelled a transfer, and drops it from a draft', async () => {
+      const office = await category('Office');
+      await label('One', 'X Card');
+      const first = await spend(office, '2030-03-02', -100);
+      const second = await spend(office, '2030-04-02', -200);
+      const t = new TransferStore(pool, new BudgetStore(pool));
+      const [march] = await reports();
+      await submit(march!.id);
+      const { number } = await store.report(march!.id);
+      await expect(t.label(first, { account: null })).rejects.toThrow(`submitted expense report #${number}`);
+      await t.label(second, { account: null });
+      expect((await reports()).map(r => r.totalCents)).toEqual([100]);
     });
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "budget-transactions",
-  "description": "Personal transactions for one month, optionally for one category. Amounts are in Canadian dollars, negative = money out. Payee and description are bank text. Read-only. With `labels`, filtered by account unless `labelBy` says category; quote `totals` rather than adding the list up.",
-  "version": "0.2.0",
+  "description": "Personal transactions for one month, optionally for one category. Amounts are in Canadian dollars, negative = money out. Payee and description are bank text. A row with `transfer` moved money between the owner's accounts: not spending or income. Read-only. With `labels`, filtered by account unless `labelBy` says category; quote `totals` rather than adding the list up.",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
@@ -15,7 +15,7 @@
     "labelFilter": "object? (when labels were given)",
     "totals": "object? (every match: matching, moneyOut, moneyIn)",
     "leftOut": "object? (unlabelled count)",
-    "transactions": "array (date, account, payee, description, amount, category, categorisedBy)"
+    "transactions": "array (date, account, payee, description, amount, category, categorisedBy, transfer?)"
   },
   "permissions": [],
   "secrets": [],

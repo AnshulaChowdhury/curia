@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { PlanGrid } from './PlanGrid.js';
 import { BudgetsAssistant } from './chat/BudgetChat.js';
 import { LabelSelect } from './LabelSelect.js';
 import { CompanyRow, CompanyTick, useCompanyExpenses } from './CompanyExpenseSettings.js';
+import { SavingsRow, useSavingsAccounts } from './SavingsAccounts.js';
 import { budgetClient, type BudgetLoad, type BudgetsData } from './budget-data.js';
 import {
   currentMonth, formatCents, centsToDollarInput, shiftMonth, validateDraft, KIND_LABEL,
@@ -130,6 +131,7 @@ export default function BudgetsPage() {
   }
 
   const company = useCompanyExpenses(save);
+  const savings = useSavingsAccounts(save);
 
   return (
     <BudgetShell active="/budget/budgets" wide>
@@ -208,6 +210,7 @@ export default function BudgetsPage() {
               <a href="/books/expenses">Company Books</a>.
             </p>
             {company.error && <p className="bud-error" role="alert">{company.error}</p>}
+            {savings.error && <p className="bud-error" role="alert">{savings.error}</p>}
             {categories.length === 0 ? (
               <p className="bud-hint">No budgets yet. Add your first one above.</p>
             ) : (
@@ -217,7 +220,8 @@ export default function BudgetsPage() {
                 </thead>
                 <tbody>
                   {categories.map(c => (
-                    <CompanyRow key={c.id} company={company} categoryId={c.id} name={c.name} columns={6}>
+                    <Fragment key={c.id}>
+                    <CompanyRow company={company} categoryId={c.id} name={c.name} columns={6}>
                     <tr>
                       <td className="bud-name">{c.name}</td>
                       <td><CompanyTick company={company} categoryId={c.id} name={c.name} /></td>
@@ -229,6 +233,8 @@ export default function BudgetsPage() {
                         onEdit={() => startEdit(c)} /></td>
                     </tr>
                     </CompanyRow>
+                    {c.kind === 'savings' && <SavingsRow savings={savings} categoryId={c.id} name={c.name} columns={6} />}
+                    </Fragment>
                   ))}
                 </tbody>
               </table></div>

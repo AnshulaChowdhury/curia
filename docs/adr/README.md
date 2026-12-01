@@ -108,3 +108,4 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [077](077-expense-reports-reach-quickbooks-only-when-the-owner-sends-them.md) | Expense reports reach QuickBooks as bills and bill payments, only from the owner's preview and press, searched for before sending and compared after | Accepted |
 | [078](078-the-assistant-proposes-budget-comments-and-the-owner-applies-them.md) | Budget grid comments on categories, months and amounts; the assistant may only propose them, and only the owner's console applies them | Accepted |
 | [079](079-budget-claims-in-the-owners-web-chat-are-checked-too.md) | Every owner web chat turn is checked for budget claims no delegation backs, with ADR-068's remedy | Accepted |
+| [080](080-transfers-are-labels-on-transactions-the-owner-confirms.md) | A transfer is a label the owner puts on a transaction naming the other account; savings are counted from transfers into the accounts each savings category names | Accepted |

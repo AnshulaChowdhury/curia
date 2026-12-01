@@ -1,13 +1,15 @@
 // The Categorize tab: transactions that still need a category, or a guess approved. The owner can ask the AI to suggest
-// categories; nothing it suggests is settled until approved here.
+// categories; nothing it suggests is settled until approved here. Transfers between the owner's accounts are labelled
+// here too, from suggestions or by hand.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
-import { ReconcileSection } from './ReconcilePanel.js';
+import { ReconcileSection, type Transfers } from './ReconcilePanel.js';
 import { budgetClient, type BudgetLoad, type ReviewData } from './budget-data.js';
 import { approvalNotice, currentMonth, isMonth, suggestNotice, type Approval } from './budget-utils.js';
 
-export type CategorizeClient = Pick<typeof budgetClient, 'loadReview' | 'approve' | 'suggest'>;
+export type CategorizeClient = Pick<typeof budgetClient, 'loadReview' | 'approve' | 'suggest'>
+  & Partial<Pick<typeof budgetClient, 'transferMatches' | 'labelTransfer' | 'removeTransfer' | 'confirmTransfers'>>;
 
 /** The month a link named, or this month. */
 export function monthFromSearch(search: string): string {
@@ -19,22 +21,39 @@ export function Categorize({ search, client = budgetClient }: { search: string; 
   const [month, setMonth] = useState(() => monthFromSearch(search));
   // Everything waiting is shown, unless a link asked about one month.
   const [allMonths, setAllMonths] = useState(() => !isMonth(new URLSearchParams(search).get('month') ?? ''));
+  const [everything, setEverything] = useState(false);
   const [load, setLoad] = useState<BudgetLoad<ReviewData> | null>(null);
   const [busy, setBusy] = useState(false);
   const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const wanted = useRef({ month, allMonths });
-  wanted.current = { month, allMonths };
+  const wanted = useRef({ month, allMonths, everything });
+  wanted.current = { month, allMonths, everything };
   const asked = useRef(0);
 
   // Only the latest answer is applied.
   const refresh = useCallback(async () => {
     const mine = ++asked.current;
-    const result = await client.loadReview(wanted.current.month, wanted.current.allMonths);
+    const { month: m, allMonths: all, everything: settled } = wanted.current;
+    const result = await (settled ? client.loadReview(m, all, true) : client.loadReview(m, all));
     if (asked.current === mine) setLoad(result);
   }, [client]);
-  useEffect(() => { setError(null); setNotice(null); void refresh(); }, [month, allMonths, refresh]);
+  useEffect(() => { setError(null); setNotice(null); void refresh(); }, [month, allMonths, everything, refresh]);
+
+  /** One change to transfer labels; the server's reason is shown when it refuses. */
+  async function changeTransfers(change: () => Promise<unknown>) {
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await change();
+    } catch (err) {
+      console.error('budget transfer failed', err);
+      setError(err instanceof Error ? err.message : 'Could not save that transfer.');
+    }
+    // Read again either way: a refusal can mean the list is out of date.
+    await refresh();
+    setBusy(false);
+  }
+  const loadMatches = useCallback((id: string, account: string) => client.transferMatches!(id, account), [client]);
 
   async function approve(items: Approval[]) {
     setBusy(true); setError(null); setNotice(null);
@@ -63,12 +82,20 @@ export function Categorize({ search, client = budgetClient }: { search: string; 
   }
 
   const data = load?.state === 'ok' ? load.data : null;
+  const current = data && data.month === month && data.allMonths === allMonths && (data.everything ?? false) === everything ? data : null;
+  const transfers: Transfers | undefined = current?.transfers && {
+    ...current.transfers,
+    loadMatches,
+    onLabel: (id, choice) => void changeTransfers(() => client.labelTransfer!(id, choice)),
+    onRemove: id => void changeTransfers(() => client.removeTransfer!(id)),
+    onConfirm: items => void changeTransfers(() => client.confirmTransfers!(items)),
+  };
   return (
     <>
       <BudgetGate load={load} />
       {data && (
         <ReconcileSection month={month} allMonths={allMonths} busy={busy || suggesting} suggesting={suggesting} error={error} notice={notice}
-          data={data.month === month && data.allMonths === allMonths ? data : null} onMonth={setMonth} onAllMonths={setAllMonths}
+          data={current} onMonth={setMonth} onAllMonths={setAllMonths} everything={everything} onEverything={setEverything} transfers={transfers}
           onSuggest={() => void suggest()} onApprove={items => void approve(items)}
           onCategorise={(id, categoryId, remember) => void approve([{ id, categoryId, remember }])} />
       )}

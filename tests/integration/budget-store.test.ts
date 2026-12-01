@@ -7,6 +7,7 @@ import { AccountStore } from '../../src/budget/accounts-store.js';
 import { ProposalStore } from '../../src/budget/proposal-store.js';
 import { BudgetCategoriser } from '../../src/budget/categoriser.js';
 import { RuleProposalStore } from '../../src/budget/rule-proposals.js';
+import { TransferStore } from '../../src/budget/transfer-store.js';
 import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
@@ -26,6 +27,7 @@ describeIf('budget store', () => {
   const wipe = async () => {
     await pool.query(`DELETE FROM budget_transactions WHERE (txn_date >= '2029-01-01' AND txn_date < '2030-01-01') OR (txn_date >= '2031-01-01' AND txn_date < '2032-01-01')`);
     await pool.query(`DELETE FROM budget_categories WHERE name LIKE 'T-%'`);   // after their transactions: the key restricts
+    await pool.query(`DELETE FROM budget_savings_accounts WHERE account LIKE 'T-%'`);
     await pool.query(`DELETE FROM budget_rules`);
     await pool.query(`DELETE FROM budget_labels WHERE name ILIKE 'T-S%'`);
     await pool.query(`DELETE FROM budget_rule_proposals WHERE conversation_id LIKE 't-rulep%'`);
@@ -583,5 +585,195 @@ describeIf('budget store', () => {
     // Imported accounts have no balance row, so a labelled one is counted as such.
     expect(await new AccountStore(pool).withoutBalance([joint.id])).toBe(1);
   });
-});
 
+  // -- transfers between the owner's accounts (ADR-080) ---------------------------------------------------------
+
+  const transfers = () => new TransferStore(pool, store);
+  /** Stores one transaction and returns its id. */
+  const put = async (account: string, date: string, amountCents: number, payee = 'Zzt Invented', over: Record<string, unknown> = {}): Promise<string> => {
+    await store.addTransactions([txn({ account, date, amountCents, payee, description: `${payee} ${account} ${date} ${amountCents}`, ...over })]);
+    const found = await pool.query<{ id: string }>(
+      'SELECT id FROM budget_transactions WHERE account = $1 AND txn_date = $2 AND amount_cents = $3 AND payee = $4', [account, date, amountCents, payee]);
+    return found.rows[0]!.id;
+  };
+  const rowOf = async (id: string) => (await store.listTransactions({ limit: 500 })).find(t => t.id === id)!;
+  const spentIn = async (month: string) => (await store.summary(month)).totals.spentCents;
+
+  it('labels both sides of a transfer, leaves them out of every total, and gives the categories back', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const out = await put('T-Chequing', '2031-03-02', -50000, 'Zzt Move', { categoryId: food.id, source: 'agent_guess', confidence: 0.9 });
+    const back = await put('T-Rainy', '2031-03-04', 50000, 'Zzt Arrived');
+    await put('T-Chequing', '2031-03-05', -700, 'Zzt Shop');
+    expect(await spentIn('2031-03')).toBe(50700);
+
+    await transfers().label(out, { account: 'T-Rainy', peerId: back });
+    expect(await rowOf(out)).toMatchObject({ categoryId: null, source: null, transfer: { account: 'T-Rainy', peerId: back } });
+    expect(await rowOf(back)).toMatchObject({ transfer: { account: 'T-Chequing', peerId: out } });
+    const summary = await store.summary('2031-03');
+    expect(summary.totals.spentCents).toBe(700);
+    expect(summary.needsYou).toMatchObject({ uncategorised: 1, guesses: 0 });
+    expect((await store.listTransactions({ month: '2031-03', needsReview: true })).map(t => t.payee)).toEqual(['Zzt Shop']);
+    expect((await store.listTransactions({ month: '2031-03' }))).toHaveLength(3);
+    expect(await store.totalTransactions({ month: '2031-03' }, 'account')).toMatchObject({ count: 1, outCents: 700, inCents: 0 });
+    expect((await store.trend('2031-03-31')).months.at(-1)).toMatchObject({ month: '2031-03', outCents: 700, inCents: 0 });
+
+    // Neither the rules nor the assistant's rule reader touch it.
+    await store.putRules('rules:\n  - match: { contains: "zzt" }\n    category: T-Food\n');
+    expect((await rowOf(out)).categoryId).toBeNull();
+    expect((await rowOf(back)).categoryId).toBeNull();
+    expect((await new RuleProposalStore(pool).read({ search: 'zzt move' })).merchants).toEqual([]);
+    await store.putRules('');
+
+    await transfers().remove(back);
+    expect(await rowOf(out)).toMatchObject({ categoryId: food.id, source: 'agent_guess', confidence: 0.9, transfer: null });
+    expect(await rowOf(back)).toMatchObject({ categoryId: null, source: null, transfer: null });
+    await expect(transfers().remove(back)).rejects.toMatchObject({ kind: 'not_found' });
+
+    // Choosing a category, either way it is chosen, ends the transfer on both sides.
+    for (const choose of [() => store.categorise([out], food.id), () => store.approve([{ id: out, categoryId: food.id, remember: false }])]) {
+      await transfers().label(out, { account: 'T-Rainy', peerId: back });
+      await choose();
+      expect(await rowOf(out)).toMatchObject({ categoryId: food.id, source: 'you', transfer: null });
+      expect(await rowOf(back)).toMatchObject({ transfer: null });
+    }
+    // A category archived in the meantime is not given back.
+    await transfers().label(out, { account: null });
+    await store.archiveCategory(food.id);
+    await transfers().remove(out);
+    expect(await rowOf(out)).toMatchObject({ categoryId: null, source: null, transfer: null });
+  });
+
+  it('refuses a transfer that does not add up, and lets one side be claimed only once', async () => {
+    const out = await put('T-Chequing', '2031-03-02', -900);
+    const other = await put('T-Chequing', '2031-03-03', -900, 'Zzt Again');
+    const back = await put('T-Rainy', '2031-03-04', 900);
+    const small = await put('T-Rainy', '2031-03-04', 800);
+    const late = await put('T-Rainy', '2031-03-09', 900, 'Zzt Late');
+    const t = transfers();
+    expect((await t.matches(out, 'T-Rainy')).map(m => m.id)).toEqual([back]);
+    for (const [id, input, message] of [
+      [out, { account: 'T-Chequing' }, 'different accounts'], [out, { account: 'T-Nowhere' }, 'No such account'],
+      [out, { account: 'T-Rainy', peerId: small }, 'not the sides'], [out, { account: 'T-Rainy', peerId: late }, 'not the sides'],
+      [out, { account: null, peerId: back }, 'no other side'], [out, {}, 'account must be'],
+    ] as const) await expect(t.label(id, input)).rejects.toThrow(message);
+
+    const both = await Promise.allSettled([out, other].map(id => t.label(id, { account: 'T-Rainy', peerId: back })));
+    expect(both.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    // The database holds the two sides to each other, whoever writes.
+    await expect(pool.query('UPDATE budget_transactions SET transfer = true, transfer_account = $2, transfer_peer_id = $3 WHERE id = $1',
+      [small, 'T-Chequing', late])).rejects.toThrow('do not match');
+    await expect(pool.query(`UPDATE budget_transactions SET transfer = true, source = 'you',
+      category_id = (SELECT id FROM budget_categories WHERE archived_at IS NULL LIMIT 1) WHERE id = $1`, [small])).rejects.toThrow();
+    // Removing one stored side leaves the other a transfer on its own.
+    await pool.query('DELETE FROM budget_transactions WHERE id = $1', [back]);
+    const kept = [await rowOf(out), await rowOf(other)].filter(r => r.transfer);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.transfer).toEqual({ account: 'T-Rainy', peerId: null });
+  });
+
+  it('suggests what looks like a transfer, never with a row the owner categorised', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const save = await store.createCategory({ name: 'T-Save', kind: 'savings' });
+    const t = transfers();
+    const out = await put('T-Chequing', '2031-03-02', -1000, 'Zzt Transfer out');
+    const near = await put('T-Rainy', '2031-03-03', 1000, 'Zzt in');
+    await put('T-Rainy', '2031-03-06', 1000, 'Zzt in later');
+    await put('T-Chequing', '2031-03-10', -2000, 'Zzt shop');
+    await put('T-Visa', '2031-03-10', 2000, 'Zzt refund');                                    // equal amounts alone are not enough
+    await put('T-Chequing', '2031-03-12', -3000, 'Zzt Visa Payment');
+    await put('T-Visa', '2031-03-13', 3000, 'Zzt thank you');
+    await put('T-Chequing', '2031-03-15', -4000, 'Zzt transfer old');
+    await put('T-Rainy', '2031-03-21', 4000, 'Zzt six days');
+    await put('T-Chequing', '2031-03-22', -5000, 'Zzt transfer mine');
+    await put('T-Rainy', '2031-03-22', 5000, 'Zzt chosen', { categoryId: food.id, source: 'you' });
+    await put('T-Chequing', '2031-03-24', -6000, 'Zzt quiet');
+    await put('T-Invest', '2031-03-24', 6000, 'Zzt quiet in');
+    const payees = async () => {
+      const rows = new Map((await store.listTransactions({ month: '2031-03', limit: 500 })).map(r => [r.id, r.payee]));
+      return (await t.suggestions('2031-03')).map(s => `${rows.get(s.transactionId)} > ${s.account}`).sort();
+    };
+    expect(await payees()).toEqual([
+      'Zzt Transfer out > T-Rainy', 'Zzt Visa Payment > T-Visa', 'Zzt in > T-Chequing', 'Zzt thank you > T-Chequing',
+    ]);
+    // A savings account makes an equal amount likely without any wording.
+    await t.setSavingsAccount({ account: 'T-Invest', categoryId: save.id });
+    expect(await payees()).toEqual(expect.arrayContaining(['Zzt quiet > T-Invest', 'Zzt quiet in > T-Chequing']));
+
+    const suggested = await t.suggestions('2031-03');
+    expect(suggested.find(s => s.transactionId === out)!.peer).toMatchObject({ id: near, account: 'T-Rainy', date: '2031-03-03' });
+    // Both sides of one transfer confirmed together are one.
+    const items = suggested.map(s => ({ id: s.transactionId, account: s.account, peerId: s.peer?.id ?? null }));
+    expect(await t.confirm(items)).toBe(3);
+    expect(await t.suggestions('2031-03')).toEqual([]);
+
+    // One side alone, labelled by hand: suggested again for the same payee, and joined when the other side arrives.
+    const march = await put('T-Chequing', '2031-03-26', -7000, 'Zzt Monthly Plan 0001');
+    await t.label(march, { account: 'T-Invest' });
+    const april = await put('T-Chequing', '2031-04-26', -7000, 'Zzt Monthly Plan 0002');
+    expect(await t.suggestions('2031-04')).toEqual([{ transactionId: april, account: 'T-Invest', peer: null }]);
+    const arrived = await put('T-Invest', '2031-03-27', 7000, 'Zzt contribution');
+    const joined = (await t.suggestions('2031-03')).find(s => s.transactionId === arrived)!;
+    expect(joined).toMatchObject({ account: 'T-Chequing', peer: { id: march } });
+    await t.confirm([{ id: arrived, account: joined.account, peerId: march }]);
+    expect(await rowOf(march)).toMatchObject({ transfer: { account: 'T-Invest', peerId: arrived } });
+  });
+
+  it('counts what was saved against the plan, once, and keeps activity inside a savings account out of spending', async () => {
+    const save = await store.createCategory({ name: 'T-Save', kind: 'savings', monthlyCents: 60000 });
+    const food = await store.createCategory({ name: 'T-Food' });
+    const t = transfers();
+    const january = await put('T-Chequing', '2031-01-05', -10000, 'Zzt jan');
+    const out = await put('T-Chequing', '2031-03-02', -50000, 'Zzt contribution');
+    const into = await put('T-Invest', '2031-03-03', 50000, 'Zzt received');
+    const payroll = await put('T-Invest', '2031-03-10', 20000, 'Zzt payroll');
+    const taken = await put('T-Invest', '2031-03-12', -10000, 'Zzt withdrawal');
+    const within = await put('T-Invest', '2031-03-14', -4000, 'Zzt to second');
+    const second = await put('T-Second', '2031-03-14', 4000, 'Zzt from first');
+    await put('T-Chequing', '2031-03-15', -5000, 'Zzt direct', { categoryId: save.id });
+    await put('T-Invest', '2031-03-16', -3000, 'Zzt buys fund');
+    await put('T-Invest', '2031-03-17', -200, 'Zzt fee', { categoryId: save.id, source: 'agent_guess' });
+    await expect(t.setSavingsAccount({ account: 'T-Invest', categoryId: food.id })).rejects.toThrow('savings category');
+    await expect(t.setSavingsAccount({ account: 'T-Nowhere', categoryId: save.id })).rejects.toThrow('No such account');
+    for (const account of ['T-Invest', 'T-Second']) await t.setSavingsAccount({ account, categoryId: save.id });
+    await t.label(january, { account: 'T-Invest' });
+    await t.label(out, { account: 'T-Invest', peerId: into });
+    await t.label(payroll, { account: null });
+    await t.label(taken, { account: 'T-Chequing' });
+    await t.label(within, { account: 'T-Second', peerId: second });
+
+    const mine = async () => (await t.progress('2031-03')).categories.find(c => c.categoryId === save.id)!;
+    expect(await mine()).toMatchObject({
+      accounts: ['T-Invest', 'T-Second'], plannedCents: 60000, savedCents: 50000 + 20000 - 10000 + 5000,
+      yearPlannedCents: 180000, yearSavedCents: 75000,
+    });
+    // The trade and the guessed fee are still waiting, and count as spending until the account is marked savings only.
+    expect((await store.summary('2031-03')).totals.spentCents).toBe(3000);
+    await t.setSavingsAccount({ account: 'T-Invest', categoryId: save.id, insideOnly: true });
+    expect((await store.summary('2031-03')).totals.spentCents).toBe(0);
+    expect(await store.listTransactions({ month: '2031-03', needsReview: true })).toEqual([]);
+    expect(await t.suggestions('2031-03')).toEqual([]);
+    expect((await mine()).savedCents).toBe(65000);
+    expect((await t.savingsAccounts()).find(a => a.account === 'T-Invest')).toEqual({ account: 'T-Invest', categoryId: save.id, insideOnly: true });
+    // What the owner categorises there counts again.
+    const trade = (await store.listTransactions({ month: '2031-03' })).find(r => r.payee === 'Zzt buys fund')!;
+    await store.categorise([trade.id], food.id);
+    expect((await store.summary('2031-03')).totals.spentCents).toBe(3000);
+
+    // On a category that is archived or retyped, an account counts for nothing and can be given to another.
+    const free = async () => (await t.savingsAccounts()).find(a => a.account === 'T-Invest');
+    await store.updateCategory(save.id, { kind: 'expense' });
+    expect(await free()).toEqual({ account: 'T-Invest', categoryId: null, insideOnly: false });
+    await store.updateCategory(save.id, { kind: 'savings' });
+    await store.archiveCategory(save.id);
+    expect(await free()).toEqual({ account: 'T-Invest', categoryId: null, insideOnly: false });
+    expect((await pool.query(`SELECT budget_set_aside('T-Invest', NULL, false) AS aside`)).rows[0]).toEqual({ aside: false });
+    const next = await store.createCategory({ name: 'T-Next', kind: 'savings' });
+    await t.setSavingsAccount({ account: 'T-Invest', categoryId: next.id });
+    expect((await free())!.categoryId).toBe(next.id);
+    await pool.query('UPDATE budget_categories SET archived_at = NULL WHERE id = $1', [save.id]);
+    await t.setSavingsAccount({ account: 'T-Invest', categoryId: null });
+    await t.setSavingsAccount({ account: 'T-Second', categoryId: null });
+    // Nothing counts towards it but what is categorised straight into it.
+    expect(await mine()).toMatchObject({ accounts: [], savedCents: 5000 + 200 });
+  });
+});

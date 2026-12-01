@@ -92,6 +92,7 @@ describe('budget client', () => {
     expect(seen.map(s => s.path).sort()).toEqual([
       '/api/budget/accounts',
       '/api/budget/banks',
+      '/api/budget/savings?month=2031-03',
       '/api/budget/summary?month=2031-03',
       '/api/budget/trend?asOf=2031-03-15',
     ]);
@@ -106,7 +107,7 @@ describe('budget client', () => {
     const seen: Seen[] = [];
     const client = fake(seen, path => reply(path, json({ links: [] })));
     expect(await client.loadReview('2031-03', false)).toMatchObject({ state: 'ok', data: { month: '2031-03', allMonths: false, categories: CATEGORIES, review: [] } });
-    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/transactions?month=2031-03&needsReview=true&limit=500']);
+    expect(seen.map(s => s.path).sort()).toEqual(['/api/budget/categories?archived=1', '/api/budget/transactions?month=2031-03&needsReview=true&limit=500', '/api/budget/transfers?month=2031-03']);
   });
   it('still loads when bank connections are not available', async () => {
     const client = fake([], path => reply(path, json({ error: 'nope' }, 404)));

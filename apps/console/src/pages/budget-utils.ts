@@ -55,6 +55,23 @@ export interface BudgetTxn {
   source: 'rule' | 'agent_guess' | 'you' | null; // null = not categorised yet
   /** Whether to offer, by default, to remember the category chosen here for its merchant. */
   remember?: boolean;
+  /** Set when labelled a transfer: the other account (null: outside these accounts) and the other side, where stored. */
+  transfer?: { account: string | null; peerId: string | null } | null;
+}
+
+/** A stored transaction that is, or could be, the other side of a transfer. */
+export interface TransferSide { id: string; account: string; date: string; amountCents: number }
+export interface TransferChoice { account: string | null; peerId: string | null }
+/** A transaction that looks like a transfer, and where to. */
+export interface TransferSuggestion { transactionId: string; account: string | null; peer: TransferSide | null }
+/** An account, and the savings category it counts towards if any. */
+export interface SavingsAccount { account: string; categoryId: string | null; insideOnly: boolean }
+export interface SavingsProgress {
+  month: string;
+  categories: Array<{
+    categoryId: string; name: string; accounts: string[]; plannedCents: number | null; savedCents: number;
+    yearPlannedCents: number; yearSavedCents: number;
+  }>;
 }
 
 /** One category the owner approves, and whether to make it a rule. */

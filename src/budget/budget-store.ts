@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import type { DbPool } from '../db/connection.js';
 import { MAX_RULES_BYTES, RulesError, directionOf, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, withPayeeRule } from './rules.js';
 import { applyRules, loadRules, lockRules, openCategoryIds, readRulesText, renameCategoryInRules, writeRulesText, type Queryable } from './rule-store.js';
+import { removeTransfers } from './transfer-store.js';
 
 export { MAX_RULES_BYTES } from './rules.js';
 
@@ -67,6 +68,8 @@ export interface BudgetTransaction {
   confidence: number | null;
   /** Whether approving a category here should, by default, make a rule for the merchant. */
   remember: boolean;
+  /** Set when labelled a transfer: the other account (null: outside Curia) and the other side, where stored. */
+  transfer: { account: string | null; peerId: string | null } | null;
 }
 
 export interface NewTransaction {
@@ -141,6 +144,10 @@ export interface TransactionFilter {
 /** What every transaction a filter matches adds up to, however many are listed. */
 export interface TransactionTotals { count: number; outCents: number; inCents: number }
 
+/** True for a row that is spending or income: not a transfer, nor unsettled activity inside a savings-only account. */
+const counted = (t: string): string => `NOT budget_set_aside(${t}.account, ${t}.source, ${t}.transfer)`;
+const COUNTED = counted('budget_transactions');
+
 /** Transactions that carry no label of one kind: their account has none, or their category (if any) has none. */
 const UNLABELLED = {
   account: 'NOT EXISTS (SELECT 1 FROM budget_account_labels n WHERE n.account = budget_transactions.account)',
@@ -156,7 +163,7 @@ function transactionWhere(filter: TransactionFilter): { where: string[]; args: u
   }
   if (filter.categoryId) { args.push(filter.categoryId); where.push(`category_id = $${args.length}`); }
   if (filter.account) { args.push(filter.account); where.push(`account = $${args.length}`); }
-  if (filter.needsReview) where.push(`(source IS NULL OR source = 'agent_guess')`);
+  if (filter.needsReview) where.push(`(source IS NULL OR source = 'agent_guess') AND ${COUNTED}`);
   if (filter.accountLabelIds) {
     args.push(filter.accountLabelIds);
     where.push(`account IN (SELECT n.account FROM budget_account_labels n WHERE n.label_id = ANY($${args.length}::uuid[]))`);
@@ -209,6 +216,7 @@ interface CategoryRow { id: string; name: string; kind: CategoryKind; monthly_ce
 interface TxnRow {
   id: string; account: string; txn_date: string; payee: string; description: string; amount_cents: number;
   category_id: string | null; source: CategorisedBy | null; rule_id: string | null; confidence: string | null;
+  transfer: boolean; transfer_account: string | null; transfer_peer_id: string | null;
 }
 
 const toCategory = (r: CategoryRow): BudgetCategory => ({
@@ -252,8 +260,10 @@ const toTxn = (r: TxnRow): BudgetTransaction => ({
   id: r.id, account: r.account, date: r.txn_date, payee: r.payee, description: r.description, amountCents: r.amount_cents,
   categoryId: r.category_id, source: r.source, ruleId: r.rule_id, confidence: r.confidence === null ? null : Number(r.confidence),
   remember: !isGenericMerchant(merchantKey(r.payee || r.description)),
+  transfer: r.transfer ? { account: r.transfer_account, peerId: r.transfer_peer_id } : null,
 });
-const TXN_COLUMNS = `id, account, to_char(txn_date, 'YYYY-MM-DD') AS txn_date, payee, description, amount_cents, category_id, source, rule_id, confidence`;
+const TXN_COLUMNS = `id, account, to_char(txn_date, 'YYYY-MM-DD') AS txn_date, payee, description, amount_cents, category_id, source, rule_id, confidence,
+  transfer, transfer_account, transfer_peer_id`;
 
 export class BudgetStore {
   constructor(private readonly pool: DbPool) {}
@@ -486,7 +496,10 @@ export class BudgetStore {
     return rows.map(toTxn);
   }
 
-  /** The totals of everything the filter matches, and how many it would also have matched but for a missing label. */
+  /**
+   * The totals of everything the filter matches that is spending or income, and how many it would also have matched but
+   * for a missing label. Transfers are listed but not added up.
+   */
   async totalTransactions(filter: TransactionFilter, labelBy: 'account' | 'category'): Promise<TransactionTotals & { unlabelled: number }> {
     const { where, args } = transactionWhere(filter);
     const other = transactionWhere({ ...filter, accountLabelIds: undefined, categoryLabelIds: undefined });
@@ -494,27 +507,31 @@ export class BudgetStore {
       this.pool.query<{ n: string; out: string; in: string }>(
         `SELECT count(*)::text AS n, COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out,
                 COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS in
-         FROM budget_transactions ${clause(where)}`, args),
-      this.pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM budget_transactions ${clause([...other.where, UNLABELLED[labelBy]])}`, other.args),
+         FROM budget_transactions ${clause([...where, COUNTED])}`, args),
+      this.pool.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM budget_transactions ${clause([...other.where, UNLABELLED[labelBy], COUNTED])}`, other.args),
     ]);
     const r = matched.rows[0]!;
     return { count: Number(r.n), outCents: Number(r.out), inCents: Number(r.in), unlabelled: Number(unlabelled.rows[0]!.n) };
   }
 
-  /** The owner sets (or clears, with null) the category: that is always source "you". */
+  /** The owner sets (or clears, with null) the category: that is always source "you". A transfer stops being one. */
   async categorise(ids: string[], categoryId: string | null): Promise<number> {
     if (ids.length === 0 || ids.length > 500) throw new BudgetError('Choose between 1 and 500 transactions');
     if (categoryId !== null) {
       const ok = await this.pool.query(`SELECT 1 FROM budget_categories WHERE id = $1 AND archived_at IS NULL`, [categoryId]);
       if (ok.rowCount === 0) throw new BudgetError('No such category', 'not_found');
     }
-    const res = await this.pool.query(
-      `UPDATE budget_transactions SET category_id = $2::uuid, source = CASE WHEN $2::uuid IS NULL THEN NULL ELSE 'you' END,
-         rule_id = NULL, confidence = NULL WHERE id = ANY($1::uuid[])`,
-      [ids, categoryId],
-    ).catch((err: unknown) => { throw archivedConflict(err); });
-    if (res.rowCount === 0) throw new BudgetError('No such transaction', 'not_found');
-    return res.rowCount ?? 0;
+    return this.inTransaction(async db => {
+      await removeTransfers(db, ids);
+      const res = await db.query(
+        `UPDATE budget_transactions SET category_id = $2::uuid, source = CASE WHEN $2::uuid IS NULL THEN NULL ELSE 'you' END,
+           rule_id = NULL, confidence = NULL WHERE id = ANY($1::uuid[])`,
+        [ids, categoryId],
+      );
+      if (res.rowCount === 0) throw new BudgetError('No such transaction', 'not_found');
+      return res.rowCount ?? 0;
+    });
   }
 
   // -- the summary every screen reads ----------------------------------------------------------------------------
@@ -530,7 +547,7 @@ export class BudgetStore {
               COALESCE(-SUM(t.amount_cents) FILTER (WHERE t.amount_cents < 0), 0)::text AS spent
        FROM budget_categories c
        LEFT JOIN budget_month_amounts m ON m.category_id = c.id AND m.month = $3
-       LEFT JOIN budget_transactions t ON t.category_id = c.id AND t.txn_date >= $1 AND t.txn_date < $2
+       LEFT JOIN budget_transactions t ON t.category_id = c.id AND t.txn_date >= $1 AND t.txn_date < $2 AND ${counted('t')}
        WHERE c.kind = 'expense'
        GROUP BY c.id, m.cents HAVING c.archived_at IS NULL OR count(t.id) > 0
        ORDER BY (c.archived_at IS NOT NULL), c.sort_order, lower(c.name)`,
@@ -540,7 +557,7 @@ export class BudgetStore {
       `SELECT count(*) FILTER (WHERE source IS NULL)::text AS uncategorised,
               COALESCE(-SUM(amount_cents) FILTER (WHERE source IS NULL AND amount_cents < 0), 0)::text AS spent,
               count(*) FILTER (WHERE source = 'agent_guess')::text AS guesses
-       FROM budget_transactions WHERE txn_date >= $1 AND txn_date < $2`,
+       FROM budget_transactions WHERE txn_date >= $1 AND txn_date < $2 AND ${COUNTED}`,
       [start, end],
     );
     const categories: CategorySummary[] = rows.map(r => {
@@ -566,7 +583,7 @@ export class BudgetStore {
 
   // -- money in and out over time ---------------------------------------------------------------------------------
 
-  /** Every stored transaction counts, whatever its category: money moved between the owner's accounts is included. */
+  /** Money out and in, whatever its category. What is labelled a transfer is left out; what is not yet is included. */
   async trend(asOf: string): Promise<BudgetTrend> {
     const at = new Date(`${asOf}T00:00:00Z`);
     if (!DAY.test(asOf) || Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== asOf) throw new BudgetError('asOf must be a YYYY-MM-DD date');
@@ -576,7 +593,7 @@ export class BudgetStore {
       `SELECT to_char(txn_date, 'YYYY-MM') AS month,
               COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out,
               COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS inn
-       FROM budget_transactions WHERE txn_date >= $1 AND txn_date <= $2 GROUP BY 1`,
+       FROM budget_transactions WHERE txn_date >= $1 AND txn_date <= $2 AND ${COUNTED} GROUP BY 1`,
       [isoDay(y, m0 - 23, 1), asOf],
     );
     const byMonth = new Map(rows.map(r => [r.month, r]));
@@ -587,7 +604,8 @@ export class BudgetStore {
       months.push({ month, outCents: Number(byMonth.get(month)?.out ?? 0), inCents: Number(byMonth.get(month)?.inn ?? 0) });
     }
     const spent = async (from: string, to: string): Promise<number> => Number((await this.pool.query<{ out: string }>(
-      `SELECT COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out FROM budget_transactions WHERE txn_date >= $1 AND txn_date <= $2`,
+      `SELECT COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out FROM budget_transactions
+       WHERE txn_date >= $1 AND txn_date <= $2 AND ${COUNTED}`,
       [from, to])).rows[0]!.out);
     const compare = async (current: [string, string], previous: [string, string]): Promise<PeriodCompare> => ({
       currentCents: await spent(...current),
@@ -639,6 +657,7 @@ export class BudgetStore {
       let rules = stored.yaml;
       const merchants = new Set<string>();
       let notRemembered = 0;
+      await removeTransfers(db, items.map(i => i.id));
       for (const item of items) {
         const name = names.get(item.categoryId);
         if (name === undefined) throw new BudgetError('No such category', 'not_found');

@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
 - **Budget comments** — on categories, months and amounts; assistant comments need your approval.
 
 ### Changed
