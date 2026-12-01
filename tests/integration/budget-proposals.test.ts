@@ -56,6 +56,32 @@ describeIf('budget proposals', () => {
     expect(await proposals.pending(CHAT)).toBeNull();
   });
 
+  it('puts a row\'s amounts on another category the owner chooses, and back again', async () => {
+    const home = await budget.createCategory({ name: 'P-Home', kind: 'expense', monthlyCents: 5000 });
+    const rent = await budget.createCategory({ name: 'P-Rent', monthlyCents: 100000 });
+    const made = await proposals.propose(CHAT, [
+      { name: 'P-Renovation', type: 'savings', amounts: [260] },
+      { name: 'P-Rent', amounts: [1200] },
+    ], ['2031-03']);
+    await proposals.setAmount(made.id, CHAT, 'P-Renovation', '2031-03', 30000);
+    const moved = await proposals.setCategory(made.id, CHAT, 'P-Renovation', home.id);
+    // The category chosen keeps its name and type; the amounts, as edited, go with it.
+    expect(moved.rows[0]).toMatchObject({ action: 'update', name: 'P-Home', kind: 'expense', categoryId: home.id, amounts: [{ month: '2031-03', cents: 30000, was: 5000 }], proposed: { action: 'create', name: 'P-Renovation', kind: 'savings' } });
+    await expect(proposals.setCategory(made.id, CHAT, 'P-Home', rent.id)).rejects.toThrow('already has its own row');
+    await expect(proposals.setCategory(made.id, CHAT, 'P-Home', '11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(proposals.setCategory(made.id, CHAT, 'P-Home', 'nope')).rejects.toThrow('a category id or null');
+
+    const back = await proposals.setCategory(made.id, CHAT, 'P-Home', null);
+    expect(back.rows[0]).toEqual({ action: 'create', name: 'P-Renovation', kind: 'savings', categoryId: null, amounts: [{ month: '2031-03', cents: 30000, was: null }] });
+
+    await proposals.setCategory(made.id, CHAT, 'P-Renovation', home.id);
+    expect((await mine()).find(c => c.categoryId === home.id)!.amounts[0]!.cents).toBe(5000);   // nothing changed yet
+    expect(await proposals.apply(made.id, CHAT)).toEqual({ created: 0, updated: 2, archived: 0 });
+    const after = await mine();
+    expect(after.map(c => c.name).sort()).toEqual(['P-Home', 'P-Rent']);
+    expect(after.find(c => c.categoryId === home.id)!.amounts[0]!.cents).toBe(30000);
+  });
+
   it('applies nothing when anything has changed since it was proposed', async () => {
     const rent = await budget.createCategory({ name: 'P-Rent', monthlyCents: 100000 });
     const made = await proposals.propose(CHAT, [{ name: 'P-New', amounts: [1] }, { name: 'P-Rent', amounts: [1500] }], ['2031-03']);

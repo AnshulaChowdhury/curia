@@ -4429,7 +4429,17 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-chat .chat-composer { padding: 5px; gap: 5px; }
 .bud-chat .chat-composer textarea { min-height: 34px; padding: 7px 8px; }
 .bud-chat .chat-composer .btn { height: 34px; padding: 0 10px; }
-.bud-chat-cards { flex: none; max-height: 45%; overflow: auto; padding: 0 6px; }
+.bud-chat-cards { flex: none; max-height: 60%; overflow: auto; padding: 0 6px; }
+/* A proposal's months scroll sideways in the panel: the names give up width to them, and the buttons stay in view. */
+.bud-chat-cards .chat-proposal-scroll { max-height: 26vh; scroll-padding-left: 170px; }
+.bud-chat-cards .chat-proposal tbody th { min-width: 160px; max-width: 170px; }
+.bud-chat-cards .chat-proposal-what { flex-wrap: wrap; white-space: normal; }
+.bud-chat-cards .chat-proposal-type { max-width: 100%; }
+.chat-proposal-pick { display: block; width: 100%; margin-top: 3px; font-weight: 400; }
+/* A table sizes a column by what is in it: this keeps the chosen name readable in the narrow panel. */
+.bud-chat-cards .chat-proposal-pick { width: 170px; max-width: 170px; }
+/* A comment is a list entry, not a table cell, so its choice has the whole width. */
+.bud-chat-cards .bud-rule-changes .chat-proposal-pick { width: 100%; max-width: 100%; }
 .bud-chat-cards .chat-proposal { gap: 6px; margin-bottom: 5px; padding: 6px 8px; }
 .bud-chat-start { margin: 5px 5px 0; }
 /* Thin scrollbars in the theme's colours: the browser's own are a white bar in dark mode. */

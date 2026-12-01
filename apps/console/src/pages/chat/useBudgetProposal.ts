@@ -8,7 +8,7 @@ import type { CategoryKind } from '../budget-utils.js';
 export const isApproval = (text: string): boolean => /^\s*(yes|apply)\s*[.!]*\s*$/i.test(text);
 
 export function useBudgetProposal(conversationId: string | null, replying: boolean, onApplied?: () => void) {
-  const [{ proposal, projection }, setWaiting] = useState<Waiting>({ proposal: null, projection: null });
+  const [{ proposal, projection, categories }, setWaiting] = useState<Waiting>({ proposal: null, projection: null });
   const [outcome, setOutcome] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,6 +52,13 @@ export function useBudgetProposal(conversationId: string | null, replying: boole
     save((id, chat) => proposalClient.setAmount(id, chat, name, month, cents));
   const retype = (name: string, type: CategoryKind) => save((id, chat) => proposalClient.setType(id, chat, name, type));
 
+  function recategorise(name: string, categoryId: string | null) {
+    // The row's boxes are replaced, so whatever was unreadable in them is gone.
+    for (const cell of unreadable.current) if (cell.startsWith(`${proposal?.id} ${name} `)) unreadable.current.delete(cell);
+    setInvalid(unreadable.current.size > 0);
+    save((id, chat) => proposalClient.setCategory(id, chat, name, categoryId));
+  }
+
   function markCell(cell: string, bad: boolean) {
     if (bad) unreadable.current.add(cell); else unreadable.current.delete(cell);
     setInvalid(unreadable.current.size > 0);
@@ -88,5 +95,5 @@ export function useBudgetProposal(conversationId: string | null, replying: boole
     setBusy(false);
   }
 
-  return { proposal, projection, outcome, error, busy, invalid, edit, retype, markCell, apply: () => decide(true), discard: () => decide(false), dismiss: () => { setOutcome(null); setError(null); } };
+  return { proposal, projection, outcome, error, busy, invalid, edit, retype, recategorise, categories, markCell, apply: () => decide(true), discard: () => decide(false), dismiss: () => { setOutcome(null); setError(null); } };
 }

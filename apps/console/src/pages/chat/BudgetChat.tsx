@@ -45,9 +45,6 @@ export function ChatPanel({ session, cards, starter, onSay, onClose }: {
   );
 }
 
-/** True when the open panel hides the page, so nothing on it can be seen. */
-export const coversPage = (): boolean => window.matchMedia?.('(max-width: 900px)').matches ?? false;
-
 /** Whether the panel is open, and whether it has been started: a closed one that was started stays, hidden. */
 export function useChatPanel() {
   const [open, setOpen] = useState(opensByDefault);
@@ -86,10 +83,7 @@ export function RulesChat({ blocked, onApplied, onClose }: {
   );
 }
 
-/**
- * The Budgets page with the assistant beside it. Proposed budget changes show full width above the page, where there is
- * room for their months; the page's own contents follow.
- */
+/** The Budgets page with the assistant beside it. Everything the assistant proposes waits on a card in its panel. */
 export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   /** The budget on screen, to tell when a waiting proposal no longer fits it. */
   plan: BudgetPlan;
@@ -104,7 +98,7 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   const { work, send, conversationId } = session;
   const changes = useBudgetProposal(conversationId, work !== null, onChanged);
   const rules = useRuleProposal(conversationId, work !== null, onChanged);
-  const notes = useCommentProposal(conversationId, work !== null, onChanged);
+  const notes = useCommentProposal(conversationId, work !== null, onChanged, changes.proposal?.id);
 
   // A proposal is compared with the budget as it stands now, not as last read.
   const proposed = changes.proposal?.id;
@@ -116,35 +110,35 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
 
   const stale = changes.proposal ? staleFigures(changes.proposal, plan) : null;
   const waits = stale ?? (saving ? 'Your last edit is still saving.' : null);
-  // A budget proposal is shown on the page. Where the panel covers the page, "yes" must not approve what is not in view.
-  const hidden = changes.proposal !== null && panel.open && coversPage();
-  const say = (text: string) => approveOrSend(text, hidden ? [] : [
-    ...(changes.proposal && !waits ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal ? [notes.apply] : []),
+  const say = (text: string) => approveOrSend(text, [
+    ...(changes.proposal && !waits ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : []),
   ], send);
+
+  // What there is to show: a card that waits, or the word on one just decided.
+  const shown = [changes, rules, notes].some(c => c.proposal || c.outcome || c.error);
+  const waiting = [changes, rules, notes].some(c => c.proposal);
 
   return (
     <div className={`bud-rules-split${panel.open ? '' : ' is-closed'}`}>
       <div className="bud-rules-main">
-        {!panel.open && <button type="button" className="btn btn-primary btn-sm bud-chat-open" onClick={panel.show}>Ask the budget assistant</button>}
-        <ProposalCard here proposal={changes.proposal} projection={changes.projection} outcome={changes.outcome} error={changes.error} busy={changes.busy}
-          invalid={changes.invalid} blocked={changes.proposal ? waits : null} onType={changes.retype} onEdit={changes.edit} onBad={changes.markCell}
-          onApply={() => void changes.apply()} onDiscard={() => void changes.discard()} onDismiss={changes.dismiss} />
+        {!panel.open && (
+          <button type="button" className="btn btn-primary btn-sm bud-chat-open" onClick={panel.show}>
+            {waiting ? 'Review proposed changes' : 'Ask the budget assistant'}
+          </button>
+        )}
         {children}
       </div>
       {panel.started && (
         <aside className="chat-page bud-chat" aria-label="Budget assistant" hidden={!panel.open}>
           <ChatPanel session={session} onSay={say} onClose={panel.hide}
-            cards={hidden || rules.proposal || rules.outcome || rules.error || notes.proposal || notes.outcome || notes.error ? (
+            cards={shown ? (
               <>
-                {hidden && (
-                  <div className="chat-proposal" role="status">
-                    <span>Proposed budget changes are waiting on the page.</span>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={panel.hide}>Show them</button>
-                  </div>
-                )}
+                <ProposalCard here categories={changes.categories} onCategory={changes.recategorise} proposal={changes.proposal} projection={changes.projection} outcome={changes.outcome} error={changes.error} busy={changes.busy}
+                  invalid={changes.invalid} blocked={changes.proposal ? waits : null} onType={changes.retype} onEdit={changes.edit} onBad={changes.markCell}
+                  onApply={() => void changes.apply()} onDiscard={() => void changes.discard()} onDismiss={changes.dismiss} />
                 <RuleProposalCard proposal={rules.proposal} outcome={rules.outcome} error={rules.error} busy={rules.busy}
                   onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
-                <CommentProposalCard proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy}
+                <CommentProposalCard categories={notes.categories} onCategory={notes.recategorise} proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy} blocked={notes.blocked}
                   onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
               </>
             ) : undefined} />

@@ -1,11 +1,11 @@
 {
   "name": "budget-comment-propose",
-  "description": "Show the owner proposed comments on their budget's month grid, as a card in the web chat they asked from. CHANGES NOTHING: the owner must reply \"yes\" or press Apply on the card. Replaces any comment proposal still waiting in that chat, so send every comment in one call. A comment goes on a category (give `category`), on a month (give `month`), or on one category's amount in one month (give both). Use only category names that exist. It adds comments; it cannot edit or delete one.",
-  "version": "0.1.0",
+  "description": "Show the owner proposed comments on their budget's month grid, as a card in the web chat they asked from. CHANGES NOTHING: the owner must reply \"yes\" or press Apply on the card. Replaces any comment proposal still waiting in that chat, so send every comment in one call. A comment goes on a category (give `category`), on a month (give `month`), or on one category's amount in one month (give both). A category must exist, or be one your budget-propose call in this chat is proposing: call budget-propose first, and the owner applies it before the comments. It adds comments; it cannot edit or delete one.",
+  "version": "0.2.0",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
-    "comments": "object[] (each { category?: an existing category name, month?: YYYY-MM, text: up to 500 characters }; at least one of category or month)"
+    "comments": "object[] (each { category?: an existing or just-proposed category name, month?: YYYY-MM, text: up to 500 characters }; at least one of category or month)"
   },
   "outputs": {
     "proposed": "boolean",

@@ -109,3 +109,6 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [078](078-the-assistant-proposes-budget-comments-and-the-owner-applies-them.md) | Budget grid comments on categories, months and amounts; the assistant may only propose them, and only the owner's console applies them | Accepted |
 | [079](079-budget-claims-in-the-owners-web-chat-are-checked-too.md) | Every owner web chat turn is checked for budget claims no delegation backs, with ADR-068's remedy | Accepted |
 | [080](080-transfers-are-labels-on-transactions-the-owner-confirms.md) | A transfer is a label the owner puts on a transaction naming the other account; savings are counted from transfers into the accounts each savings category names | Accepted |
+| [081](081-proposed-comments-may-name-a-proposed-category.md) | A proposed comment may name a category waiting in the same chat's budget proposal; it is added only once that category exists | Accepted |
+| [082](082-the-owner-may-move-proposed-amounts-to-another-category.md) | The owner may put a proposed row's amounts on another open category before applying; waiting comments follow | Accepted |
+| [083](083-the-owner-may-move-a-proposed-comment-to-another-category.md) | The owner may put a waiting comment on any open category before applying it | Accepted |

@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { PlanGrid } from './PlanGrid.js';
 import { formatMonth, type BudgetComment, type BudgetPlan } from './budget-utils.js';
 import { CommentProposalCard } from './chat/CommentProposalCard.js';
+import { useCommentProposal } from './chat/useCommentProposal.js';
+import { createCommentProposalClient, type CommentProposal } from './chat/comment-proposal-client.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -111,5 +113,92 @@ describe('CommentProposalCard', () => {
     expect(host.querySelector('i')).toBeNull();
     expect([...host.querySelectorAll('li')].map(li => li.textContent)).toEqual([`Food, ${march}: <i>a</i>`, 'Category Food: b', `Month ${march}: c`]);
     expect(host.textContent).toContain('Nothing has been added yet.');
+  });
+});
+
+describe('choosing a category on the comment card', () => {
+  const categories = [{ id: 'f', name: 'Food' }, { id: 'h', name: 'Home' }];
+  const proposed: CommentProposal = { id: 'p', expiresAt: '', waitingFor: ['Renovation'], changes: [
+    { categoryId: null, category: 'Renovation', month: null, text: 'a' },
+    { categoryId: null, category: null, month: '2031-03', text: 'b' },
+  ] };
+  const card = (proposal: CommentProposal, onCategory: (index: number, categoryId: string | null) => void) =>
+    <CommentProposalCard proposal={proposal} outcome={null} error={null} busy={false} categories={categories} onCategory={onCategory}
+      onApply={nothing} onDiscard={nothing} onDismiss={nothing} />;
+  const pick = (select: HTMLSelectElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
+  it('offers every open category on a comment that has one, with the proposed one selected', async () => {
+    const choose = vi.fn();
+    const { host } = await show(card(proposed, choose));
+    const boxes = host.querySelectorAll('select');
+    expect(boxes).toHaveLength(1);
+    expect([...boxes[0]!.options].map(o => o.textContent)).toEqual(['New: Renovation', 'Food', 'Home']);
+    expect(boxes[0]!.value).toBe('');
+    await pick(boxes[0]!, 'h');
+    expect(choose).toHaveBeenCalledWith(0, 'h');
+    await pick(boxes[0]!, '');
+    expect(choose).toHaveBeenLastCalledWith(0, null);
+  });
+
+  it('shows the category chosen, and does not list the proposed one twice', async () => {
+    const moved = { ...proposed, waitingFor: [], changes: [{ categoryId: 'h', category: 'Home', month: null, text: 'a', proposed: { categoryId: 'f', category: 'Food' } }] };
+    const { host } = await show(card(moved, nothing));
+    const box = host.querySelector('select')!;
+    expect([...box.options].map(o => o.textContent)).toEqual(['Food (proposed)', 'Home']);
+    expect(box.value).toBe('h');
+    expect(host.querySelector('li')!.textContent).toContain('Category Home');
+  });
+
+  // The card as the chat wires it, against a server that answers as the real routes do.
+  function Wired({ client }: { client: ReturnType<typeof createCommentProposalClient> }) {
+    const notes = useCommentProposal('chat', false, undefined, undefined, client);
+    return <CommentProposalCard proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy} blocked={notes.blocked}
+      categories={notes.categories} onCategory={notes.recategorise} onApply={() => void notes.apply()} onDiscard={nothing} onDismiss={nothing} />;
+  }
+  function server(save: 'works' | 'fails') {
+    const sent: Array<[string, string, unknown]> = [];
+    const comment = { categoryId: 'f', category: 'Food', month: null, text: 'a' };
+    let changes: unknown[] = [comment];
+    const client = createCommentProposalClient(async (path, init) => {
+      const method = init?.method ?? 'GET';
+      sent.push([method, path, init?.body ? JSON.parse(init.body as string) : undefined]);
+      if (method === 'PATCH') {
+        if (save === 'fails') return new Response(JSON.stringify({ error: '"Home" already has this comment' }), { status: 409 });
+        changes = [{ ...comment, categoryId: 'h', category: 'Home', proposed: { categoryId: 'f', category: 'Food' } }];
+      }
+      if (path.endsWith('/apply')) return new Response(JSON.stringify({ added: 1 }));
+      return new Response(JSON.stringify({ proposal: { id: 'p', expiresAt: '', changes }, categories }));
+    });
+    return { client, sent };
+  }
+
+  it('saves the choice before applying, even when Apply follows at once', async () => {
+    const { client, sent } = server('works');
+    const { host, button } = await show(<Wired client={client} />);
+    await act(async () => {
+      const box = host.querySelector('select')!;
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(box, 'h');
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+      button('Apply').click();
+    });
+    expect(sent.map(([method, path]) => `${method} ${path.split('?')[0]}`)).toEqual([
+      'GET /api/budget/comment-proposals', 'PATCH /api/budget/comment-proposals/p', 'POST /api/budget/comment-proposals/p/apply',
+    ]);
+    expect(sent[1]![2]).toEqual({ conversationId: 'chat', index: 0, categoryId: 'h' });
+    expect(host.textContent).toContain('Added 1 comment.');
+  });
+
+  it('says why a choice did not save, and shows where the comment still is', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { client, sent } = server('fails');
+    const { host } = await show(<Wired client={client} />);
+    await pick(host.querySelector('select')!, 'h');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('That change did not save. "Home" already has this comment');
+    expect(host.querySelector('select')!.value).toBe('');
+    expect(sent.some(([, path]) => path.endsWith('/apply'))).toBe(false);
+    quiet.mockRestore();
   });
 });
