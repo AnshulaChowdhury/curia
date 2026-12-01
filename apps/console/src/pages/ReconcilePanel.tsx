@@ -204,7 +204,7 @@ export function ReconcileSection({
       {notice && <p className="bud-ok" role="status">{notice}</p>}
       {!data ? <p className="bud-hint" role="status">Loading…</p>
         : data.review.length === 0 ? <p className="bud-hint">{everything ? `No transactions in ${formatMonth(month)}.` : `Nothing to categorise${allMonths ? '' : ` in ${formatMonth(month)}`}.`}</p>
-          : data.categories.every(c => c.archived) ? <p className="bud-hint">Add a category on the <a href="/budget/budgets">Budgets</a> tab, then assign these here.</p>
+          : data.categories.every(c => c.archived) ? <p className="bud-hint">Add a category on the <a href="/budget/categories">Categories</a> tab, then assign these here.</p>
             : <div className="bud-table-wrap bud-review-scroll"><ReviewList txns={data.review} categories={data.categories} busy={busy} onCategorise={onCategorise} onApprove={onApprove} transfers={transfers} showAll={everything} /></div>}
     </section>
   );

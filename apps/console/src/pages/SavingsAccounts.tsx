@@ -1,4 +1,4 @@
-// The accounts that count towards a savings category, set on the Budgets page. Account names are bank or owner text and
+// The accounts that count towards a savings category, set on the Categories page. Account names are bank or owner text and
 // are rendered as text only.
 
 import { Fragment, useCallback, useEffect, useState } from 'react';

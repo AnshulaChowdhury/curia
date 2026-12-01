@@ -4,7 +4,7 @@ Expenses paid personally for the company, reported by period and repaid from the
 
 ## Using it
 
-1. **Household Budget → Budgets:** tick **Company Expense** on a category and choose its QuickBooks Location, Class, expense account and tax code. Nothing reaches a report without a Location.
+1. **Household Budget → Categories:** tick **Company Expense** on a category and choose its QuickBooks Location, Class, expense account and tax code. Nothing reaches a report without a Location.
 2. **Household Budget → Overview:** give each account a label.
 3. **Company Books → Expense reports:** set the frequency and start date, and the vendor paid for each label. Drafts appear when the page is opened.
 4. Review a draft and submit it. It needs a payee, a total above zero, and an account, tax code and class on every line.

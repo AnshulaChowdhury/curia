@@ -110,7 +110,7 @@ export function actionItems(input: {
     items.push({ key: 'over', tone: 'bad', strong: `${over.length} categor${over.length === 1 ? 'y' : 'ies'}`, rest: `over budget by ${formatCents(by)}`, href: '/budget/budgets', action: 'Adjust budgets' });
   }
   if (!summary.categories.some(c => !c.archived && c.budgetedCents !== null)) {
-    items.push({ key: 'nobudget', tone: 'warn', strong: 'No budgets yet', rest: 'so nothing can be tracked against a plan', href: '/budget/budgets', action: 'Set budgets' });
+    items.push({ key: 'nobudget', tone: 'warn', strong: 'No budgets yet', rest: 'so nothing can be tracked against a plan', href: summary.categories.some(c => !c.archived) ? '/budget/budgets' : '/budget/categories', action: 'Set budgets' });
   }
   if (netWorth.accounts.length === 0) {
     items.push({ key: 'nobalances', tone: 'warn', strong: 'No balances yet', rest: 'so net worth is unknown', href: '#bud-networth', action: 'Add balances' });

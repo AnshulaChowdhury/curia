@@ -195,7 +195,7 @@ export function SavingsPanel({ data }: { data: DashboardData }) {
         ))}
       </ul>
       {savings.categories.every(c => c.accounts.length === 0) && (
-        <p className="bud-hint">Choose the accounts that count towards each savings category on the <a href="/budget/budgets">Budgets</a> tab.</p>
+        <p className="bud-hint">Choose the accounts that count towards each savings category on the <a href="/budget/categories">Categories</a> tab.</p>
       )}
     </section>
   );

@@ -4,7 +4,7 @@ Money moved between the owner's own accounts, and what of it was saved ([ADR-080
 
 ## Using it
 
-1. **Household Budget → Budgets:** under each savings category, add the accounts that count towards it. Tick **Other activity isn't spending or income** for an account whose trades, interest and fees should be ignored.
+1. **Household Budget → Categories:** under each savings category, add the accounts that count towards it. Tick **Other activity isn't spending or income** for an account whose trades, interest and fees should be ignored.
 2. **Household Budget → Categorize:** confirm the suggested transfers, or choose **Transfer** in a row's category box and name the other account. A matching amount there within five days is offered as the other side.
 3. Tick **All transactions** to label, change or remove the label on one already categorised.
 4. **Household Budget → Overview** shows saved against planned, for the month and the year so far.

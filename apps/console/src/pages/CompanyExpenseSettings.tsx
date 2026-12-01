@@ -1,4 +1,4 @@
-// Marking budget categories as company expenses, on the Budgets page: a tick per category and, once ticked, how
+// Marking budget categories as company expenses, on the Categories page: a tick per category and, once ticked, how
 // QuickBooks should book it. A category with no location reaches no report.
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { expenseClient, type CategoryChoices, type CategorySetting, type ExpenseClient, type QboLists } from './expense-data.js';
