@@ -68,10 +68,10 @@ describe('PlanGrid', () => {
     expect(host.querySelector(`input[aria-label="Rent, ${monthName('2031-03')}"]`)).not.toBeNull();
   });
 
-  it('shows the type and label pickers only when asked', () => {
+  it('shows the pickers only when asked', () => {
     const { host, click } = show();
     expect(host.querySelector('table')!.classList.contains('is-editing')).toBe(false);
-    click('Edit types and labels');
+    click('Edit categories');
     expect(host.querySelector('table')!.classList.contains('is-editing')).toBe(true);
   });
 
@@ -134,6 +134,67 @@ describe('PlanGrid', () => {
     const long: FullPlan = { ...plan, months: Array.from({ length: 120 }, (_, i) => `${2031 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`) };
     rerender({ plan: long });
     expect(button('Add a month')!.disabled).toBe(true);
+  });
+});
+
+describe('PlanGrid category editing', () => {
+  const stored = (id: string, name: string, transactionCount: number) =>
+    ({ id, name, kind: 'expense' as const, monthlyCents: null, rollover: false, archived: false, transactionCount });
+  const details = [stored('pay', 'Pay', 3), stored('rent', 'Rent', 0)];
+  const box = (host: HTMLElement) => host.querySelector<HTMLInputElement>('input[aria-label="Name of Rent"]')!;
+  const leave = (input: HTMLInputElement, value: string) => act(() => { input.focus(); input.value = value; input.blur(); });
+
+  it('offers nothing that changes a category until asked', () => {
+    const { host, click } = show({ details, onRename: vi.fn(), onRetire: vi.fn() });
+    expect(box(host)).toBeNull();
+    expect(host.querySelector('button[aria-label="Delete Rent"]')).toBeNull();
+    click('Edit categories');
+    expect(box(host).value).toBe('Rent');
+    expect(host.querySelector('button[aria-label="Delete Rent"]')).not.toBeNull();
+    click('Edit categories');
+    expect(box(host)).toBeNull();
+  });
+
+  it('renames a category, but not to nothing or to a name already used', () => {
+    const onRename = vi.fn();
+    const { host, click } = show({ onRename });
+    click('Edit categories');
+    leave(box(host), '   ');
+    expect(box(host).value).toBe('Rent');
+    leave(box(host), 'pay');
+    expect(host.textContent).toContain('already exists');
+    expect(box(host).getAttribute('aria-invalid')).toBe('true');
+    expect(onRename).not.toHaveBeenCalled();
+    leave(box(host), '  Housing ');
+    expect(onRename.mock.calls).toEqual([['rent', 'Housing']]);
+    expect(host.textContent).not.toContain('already exists');
+  });
+
+  it('puts the name back on Escape', () => {
+    const onRename = vi.fn();
+    const { host, click } = show({ onRename });
+    click('Edit categories');
+    const input = box(host);
+    act(() => { input.focus(); input.value = 'Other'; input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); input.blur(); });
+    expect(input.value).toBe('Rent');
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it('deletes an empty category and archives a used one, each only after confirming', () => {
+    const onRetire = vi.fn();
+    const { host, click } = show({ details, onRetire });
+    click('Edit categories');
+    const press = (label: string) => act(() => { host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click(); });
+    press('Delete Rent');
+    expect(host.textContent).toContain('monthly amounts and comments are deleted too');
+    click('Keep');
+    expect(onRetire).not.toHaveBeenCalled();
+    press('Delete Rent');
+    click('Delete');
+    press('Archive Pay');
+    expect(host.textContent).toContain('Its 3 transactions keep it');
+    click('Archive');
+    expect(onRetire.mock.calls.map(c => c[0].id)).toEqual(['rent', 'pay']);
   });
 });
 
@@ -211,9 +272,11 @@ describe('budget client, grid edits', () => {
     seen.length = 0;
     await client.setMonthAmounts('a', ['2031-04', '2031-05'], 900);
     await client.setKind('a', 'savings');
+    await client.renameCategory('a', 'Housing');
     expect(seen).toEqual([
       { path: '/api/budget/categories/a/months', method: 'PUT', body: '{"months":["2031-04","2031-05"],"cents":900}' },
       { path: '/api/budget/categories/a', method: 'PATCH', body: '{"kind":"savings"}' },
+      { path: '/api/budget/categories/a', method: 'PATCH', body: '{"name":"Housing"}' },
     ]);
   });
 });

@@ -6,7 +6,7 @@ import { MoneyCard } from '../components/MoneyCard.js';
 import { OverviewView } from './BudgetOverviewPage.js';
 import { ReconcileSection, ReviewList } from './ReconcilePanel.js';
 import { monthFromSearch } from './BudgetCategorizePage.js';
-import { RetireActions } from './BudgetsPage.js';
+import { RetireActions } from './RetireActions.js';
 import { ActionItems, SpendingPanel, StatusColumn, Tiles, CategoryBar } from './BudgetDashboard.js';
 import type { DashboardData } from './budget-data.js';
 import { NetWorthSummary, SideCard } from './NetWorthPanel.js';

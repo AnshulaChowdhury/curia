@@ -3,6 +3,7 @@ import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { PlanGrid } from './PlanGrid.js';
 import { BudgetsAssistant } from './chat/BudgetChat.js';
 import { LabelSelect } from './LabelSelect.js';
+import { RetireActions } from './RetireActions.js';
 import { CompanyRow, CompanyTick, useCompanyExpenses } from './CompanyExpenseSettings.js';
 import { SavingsRow, useSavingsAccounts } from './SavingsAccounts.js';
 import { budgetClient, type BudgetLoad, type BudgetsData } from './budget-data.js';
@@ -12,31 +13,6 @@ import {
 } from './budget-utils.js';
 
 const EMPTY: CategoryDraft = { name: '', kind: 'expense', amount: '', rollover: false };
-
-/** Edit, then Delete (empty) or Archive (used), each confirmed in place. */
-export function RetireActions({ c, confirming, onAsk, onKeep, onConfirm, onEdit }: {
-  c: BudgetCategory; confirming: boolean; onAsk: () => void; onKeep: () => void; onConfirm: () => void; onEdit?: () => void;
-}) {
-  const verb = c.transactionCount > 0 ? 'Archive' : 'Delete';
-  return (
-    <div className="bud-row-actions">
-      {confirming ? (
-        <>
-          <span>
-            {verb} {c.name}?{c.transactionCount > 0 ? ` Its ${c.transactionCount} transaction${c.transactionCount === 1 ? ' keeps' : 's keep'} it; nothing new can be added.` : ''}
-          </span>
-          <button type="button" className="btn btn-danger btn-sm" onClick={onConfirm}>{verb}</button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onKeep}>Keep</button>
-        </>
-      ) : (
-        <>
-          {onEdit && <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit} aria-label={`Edit ${c.name}`}>Edit</button>}
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onAsk} aria-label={`${verb} ${c.name}`}>{verb}</button>
-        </>
-      )}
-    </div>
-  );
-}
 
 export default function BudgetsPage() {
   const [load, setLoad] = useState<BudgetLoad<BudgetsData> | null>(null);
@@ -114,10 +90,18 @@ export default function BudgetsPage() {
     await refresh();
   }
 
-  /** Saves one grid edit after those before it, then shows what the server now holds. */
-  function save(what: string, change: () => Promise<void>) {
+  /** Runs a change made in the grid after those made before it. */
+  function inTurn(job: () => Promise<void>) {
     setSaving(n => n + 1);
     queue.current = queue.current.then(async () => {
+      await job();
+      setSaving(n => n - 1);
+    });
+  }
+
+  /** Saves one grid edit in turn, then shows what the server now holds. */
+  function save(what: string, change: () => Promise<void>) {
+    inTurn(async () => {
       try {
         await change();
         setMessage(null);
@@ -126,7 +110,6 @@ export default function BudgetsPage() {
         setMessage(`Could not save ${what}. ${err instanceof Error ? err.message : ''}`);
       }
       await refresh();
-      setSaving(n => n - 1);
     });
   }
 
@@ -142,6 +125,13 @@ export default function BudgetsPage() {
             onAddComment={async (place, text) => { await budgetClient.addComment(place, text); await refresh(); }}
             onDeleteComment={async id => { await budgetClient.deleteComment(id); await refresh(); }}
             onLabel={(id, labelId) => save('that label', () => budgetClient.setCategoryLabel(id, labelId))}
+            details={categories}
+            onRename={(id, name) => {
+              // The form below would otherwise put the old name back when saved.
+              if (editingId === id) reset();
+              save('that name', () => budgetClient.renameCategory(id, name));
+            }}
+            onRetire={c => inTurn(() => retire(c))}
             onSet={(id, m, cents) => save('that amount', () => budgetClient.setMonthAmount(id, m, cents))}
             onType={(id, kind) => save('that type', () => budgetClient.setKind(id, kind))}
             onFill={(id, months, cents) => save('those amounts', () => budgetClient.setMonthAmounts(id, months, cents))}
