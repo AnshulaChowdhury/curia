@@ -44,6 +44,11 @@ import { ventureTractionRoutes } from './routes/ventures-traction.js';
 import { ventureIssueRoutes } from './routes/ventures-issues.js';
 import { IssueStore } from '../../ventures/issue-store.js';
 import { ventureScorecardRoutes } from './routes/ventures-scorecard.js';
+import { ventureMetricRoutes } from './routes/ventures-metrics.js';
+import { MetricStore } from '../../ventures/metrics/metric-store.js';
+import { MetricRunner } from '../../ventures/metrics/metric-runner.js';
+import { QuickBooksConnector } from '../../ventures/metrics/quickbooks.js';
+import type { SourceKind, MetricConnector } from '../../ventures/metrics/connector.js';
 import { ScorecardStore } from '../../ventures/scorecard-store.js';
 import { ventureMeetingRoutes } from './routes/ventures-meetings.js';
 import { MeetingStore } from '../../ventures/meeting-store.js';
@@ -310,6 +315,9 @@ export class HttpAdapter implements Channel {
   readonly name = 'http';
   readonly isToggleable = false;
   private app: FastifyInstance;
+  /** The scorecard's data sources and the runner that reads them (ADR-092); set up with the Projects routes. */
+  private metricStore: MetricStore | null = null;
+  private metricRunner: MetricRunner | null = null;
   private config: HttpAdapterConfig;
   private eventRouter: EventRouter;
 
@@ -741,7 +749,9 @@ export class HttpAdapter implements Channel {
         const issueStore = new IssueStore(pool);
         await this.app.register(ventureIssueRoutes, { logger, issues: issueStore, traction, webAppBootstrapSecret, sessions });
         // The weekly scorecard (ADR-089); a week that misses its target can raise an issue.
-        const scorecard = new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC');
+        // Data sources (ADR-092): the scorecard checks a pulled measurable against them; they are connected below, where QuickBooks is.
+        this.metricStore = new MetricStore(pool);
+        const scorecard = new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC', this.metricStore);
         await this.app.register(ventureScorecardRoutes, { logger, scorecard, webAppBootstrapSecret, sessions });
         // The weekly meeting (ADR-090) reads the scorecard, rocks, to-dos and issues, and changes none of them.
         await this.app.register(ventureMeetingRoutes, {
@@ -935,7 +945,14 @@ export class HttpAdapter implements Channel {
       });
       const expenses = new ExpenseStore(pool, this.config.timezone ?? 'UTC');
       const expenseLists = new ExpenseQboLists(qbo, logger);
-      // Only used to suggest which account a repayment came from.
+      // The scorecard's QuickBooks source reads reports through this same connection (ADR-092).
+      if (this.metricStore) {
+        const connectors = new Map<SourceKind, MetricConnector>([['quickbooks', new QuickBooksConnector(qbo, expenseLists, logger)]]);
+        this.metricStore.useConnectors(connectors);
+        this.metricRunner = new MetricRunner({ store: this.metricStore, connectors, logger, timezone: this.config.timezone ?? 'UTC' });
+        this.metricRunner.start();
+        await this.app.register(ventureMetricRoutes, { logger, metrics: this.metricStore, runner: this.metricRunner, webAppBootstrapSecret, sessions });
+      }
       const booksService = booksServiceFromEnv(process.env, logger);
       await this.app.register(expenseReportRoutes, {
         logger,
@@ -1074,6 +1091,7 @@ export class HttpAdapter implements Channel {
   }
 
   async stop(): Promise<void> {
+    await this.metricRunner?.stop();
     await this.app.close();
     this.config.logger.info('HTTP API stopped');
   }

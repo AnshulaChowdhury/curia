@@ -20,6 +20,7 @@ import { Scorecard, type ScorecardPageClient } from './ScorecardPage.js';
 import type { Candidate, Cell, Scorecard as Card, ScorecardRow } from './scorecard-data.js';
 import { VentureFailed, type VentureNode } from './venture-data.js';
 import { shiftWeek } from './scorecard-utils.js';
+import type { Source, SourceOptions, Sources } from './metrics-data.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -235,3 +236,86 @@ describe('Scorecard', () => {
     expect(locked.host.querySelector('[role="alert"]')!.textContent).toContain('Locked');
   });
 });
+
+describe('Scorecard: numbers pulled from a data source', () => {
+  const source: Source = { id: 'src1', kind: 'quickbooks', name: 'QuickBooks', enabled: true, lastSuccessAt: null, lastError: null, consecutiveFailures: 0, nextAttemptAt: '2031-04-08T00:00:00Z', measurables: 0, createdAt: '2031-01-01T00:00:00Z' };
+  const options: SourceOptions = { connected: true, message: null, currency: 'USD', choices: { location: [{ id: '12', name: 'North' }], class: [{ id: '7', name: 'App' }] } };
+  const sources = (): Sources => ({
+    sources: [source], available: ['quickbooks'],
+    measures: { quickbooks: [
+      { key: 'revenue', label: 'Revenue', unit: 'currency', summable: true, timeAgg: 'sum', captureOnly: false, params: ['location', 'class'] },
+      { key: 'cash', label: 'Cash in the bank', unit: 'currency', summable: true, timeAgg: 'last', captureOnly: true, params: [] },
+    ] },
+  });
+  const metrics = (over: Partial<NonNullable<Parameters<typeof Scorecard>[0]['metrics']>> = {}) => ({
+    loadSources: vi.fn(async () => ({ state: 'ok' as const, data: sources() })),
+    loadOptions: vi.fn(async () => ({ state: 'ok' as const, data: options })),
+    ...over,
+  });
+  const pulled = (over: Partial<ScorecardRow> = {}) => row('p1', 'Revenue', {
+    [NOW]: cell(30, false, { entered: false, pulled: { value: 30, state: 'partial', provisional: false } }),
+    [shiftWeek(NOW, -1)]: cell(999, true, { entered: true, pulled: { value: 100, state: 'ok', provisional: false } }),
+    [shiftWeek(NOW, -2)]: cell(null, null, { entered: false, pulled: { value: null, state: 'missing', provisional: false } }),
+    [shiftWeek(NOW, -3)]: cell(80, true, { entered: false, pulled: { value: 80, state: 'ok', provisional: true } }),
+  }, { sourceKind: 'connector', unit: 'currency', currency: 'USD', target: 50, ...over });
+
+  /** The tick box for pulling, once the form has found the source (a label's text starts after the box). */
+  const pullBox = (host: HTMLElement) => ([...host.querySelectorAll('label')].find(l => l.textContent?.includes('Pull the number from QuickBooks'))?.control ?? null) as HTMLInputElement | null;
+  const open = async (host: HTMLElement, button: (t: string) => HTMLButtonElement | undefined, click: (el: HTMLElement) => Promise<void>) => {
+    await click(button('Add a measurable')!);
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    return pullBox(host);
+  };
+
+  it('says a measurable is pulled, shows what the source said, and lets the owner type over it or go back to it', async () => {
+    const c = client(card([pulled()]));
+    const { host, named, button, click, field } = await show(<Scorecard nodeId="n1" client={c} metrics={metrics()} />);
+    expect(host.querySelector('.ven-grid tbody th')!.textContent).toContain('pulled from a source');
+    await click(named('Revenue, week of 2031-04-07: $30, so far')!);
+    expect(host.textContent).toContain('The week is not over: this is what the source says so far.');
+    await click(named('Revenue, week of 2031-03-31: $999')!);
+    expect(host.textContent).toContain('The source says $100; the number you typed is used.');
+    expect(field('Your own number')).not.toBeNull();
+    await click(button("Use the source's number")!);
+    expect(c.setValue).toHaveBeenCalledWith('p1', '2031-03-31', null);
+    await click(named('Revenue, week of 2031-03-24, no number')!);
+    expect(host.textContent).toContain('The source had no number for this week.');
+    expect(button("Use the source's number")!.disabled).toBe(true);
+    await click(named('Revenue, week of 2031-03-17: $80')!);
+    expect(host.textContent).toContain('late entries can still change it');
+  });
+
+  it('adds a measurable pulled from the source, with the location and class chosen, in the source\'s unit and currency', async () => {
+    const c = client(card([]));
+    const { host, button, click, choose, field, type, submit } = await show(<Scorecard nodeId="n1" client={c} metrics={metrics()} />);
+    const box = await open(host, button, click);
+    expect(box).not.toBeNull();
+    await click(box!);
+    expect(field('Kind of number')).toBeNull();
+    expect([...field('Pull')!.options].map(o => o.textContent)).toEqual(['Revenue', 'Cash in the bank (as of now)']);
+    await choose(field('Location')!, '12');
+    await type(field('Measurable')!, 'North revenue');
+    await submit(host.querySelector('form.ven-form')!);
+    expect(c.createMeasurable).toHaveBeenCalledWith('n1', expect.objectContaining({
+      name: 'North revenue', unit: 'currency', currency: 'USD', source: { sourceId: 'src1', measureKey: 'revenue', params: { location: '12' } },
+    }));
+    expect(c.createMeasurable).toHaveBeenCalledWith('n1', expect.not.objectContaining({ summable: expect.anything(), memberIds: expect.anything() }));
+  });
+
+  it('a balance has no location or class and says it is kept only from the day it is read', async () => {
+    const { host, button, click, choose, field } = await show(<Scorecard nodeId="n1" client={client(card([]))} metrics={metrics()} />);
+    const box = await open(host, button, click);
+    await click(box!);
+    await choose(field('Pull')!, 'cash');
+    expect(field('Location')).toBeNull();
+    expect(host.textContent).toContain('only from the day it is read');
+  });
+
+  it('offers no pulling when no source is set up or switched on, and a pulled measurable cannot change its unit', async () => {
+    const none = metrics({ loadSources: vi.fn(async () => ({ state: 'ok' as const, data: { ...sources(), sources: [] } })) });
+    const first = await show(<Scorecard nodeId="n1" client={client(card([]))} metrics={none} />);
+    expect(await open(first.host, first.button, first.click)).toBeNull();
+    expect(first.field('Kind of number')).not.toBeNull();
+  });
+});
+

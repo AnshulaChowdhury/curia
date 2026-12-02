@@ -49,5 +49,14 @@ export function cellText(m: Measurable, cell: Cell | undefined): string {
   return '';
 }
 
+/** What the source says about a pulled week, in words: still open, may still change, or nothing to report. Empty when not pulled. */
+export function pulledNote(cell: Cell | undefined): string {
+  const p = cell?.pulled;
+  if (!p) return '';
+  if (p.state === 'missing') return 'The source had no number for this week.';
+  if (p.state === 'partial') return 'The week is not over: this is what the source says so far.';
+  return p.provisional ? 'The source says this for now; late entries can still change it.' : '';
+}
+
 /** The CSS state of a cell: on track, off track, or neither. */
 export const cellState = (cell: Cell | undefined): 'on' | 'off' | 'none' => (cell?.onTrack === true ? 'on' : cell?.onTrack === false ? 'off' : 'none');

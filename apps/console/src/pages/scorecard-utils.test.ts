@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Cell, Measurable } from './scorecard-data.js';
-import { cellState, cellText, formatValue, goalLabel, shiftWeek, weekLabel } from './scorecard-utils.js';
+import { cellState, cellText, formatValue, goalLabel, pulledNote, shiftWeek, weekLabel } from './scorecard-utils.js';
 
 const m = (over: Partial<Measurable> = {}): Measurable => ({
   id: 'm', nodeId: 'n', name: 'Sales', unit: 'count', currency: null, direction: 'at_least', target: 10, targetHigh: null, owner: 'owner', summable: true,
@@ -56,5 +56,17 @@ describe('cells', () => {
     expect(cellState(cell({ onTrack: false }))).toBe('off');
     expect(cellState(cell())).toBe('none');
     expect(cellState(undefined)).toBe('none');
+  });
+});
+
+describe('pulledNote', () => {
+  const cell = (pulled: Cell['pulled']): Cell => ({ value: 1, entered: false, onTrack: null, pulled });
+  it('says nothing for a typed or settled week, and explains an open, missing or provisional one', () => {
+    expect(pulledNote(undefined)).toBe('');
+    expect(pulledNote({ value: 1, entered: true, onTrack: null })).toBe('');
+    expect(pulledNote(cell({ value: 1, state: 'ok', provisional: false }))).toBe('');
+    expect(pulledNote(cell({ value: 1, state: 'partial', provisional: false }))).toContain('not over');
+    expect(pulledNote(cell({ value: null, state: 'missing', provisional: false }))).toContain('no number');
+    expect(pulledNote(cell({ value: 1, state: 'ok', provisional: true }))).toContain('late entries');
   });
 });
