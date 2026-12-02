@@ -11,6 +11,7 @@ import { isUuid } from '../util/uuid.js';
 import { VentureError } from './venture-error.js';
 import { day, words } from './vision-content.js';
 import { isQuarterStart, quarterOf, type Quarter } from './quarters.js';
+import { inLiveNode } from './node-tx.js';
 import { DateTime } from 'luxon';
 
 export const MAX_OPEN_GOALS = 60;
@@ -39,6 +40,8 @@ export interface Rock {
 }
 export interface PlanTask {
   taskId: string; nodeId: string; kind: 'rock_task' | 'goal_task' | 'todo'; rockId: string | null; goalId: string | null;
+  /** The issue a to-do came from, if any. */
+  issueId: string | null;
   title: string; description: string; owner: Person; status: string; dueOn: string | null; createdAt: string; updatedAt: string;
 }
 /** A rock of a business under the one being looked at, shown read-only. */
@@ -60,7 +63,7 @@ export interface RockInput {
   quarterStart?: unknown; dueOn?: unknown; status?: unknown;
 }
 export interface TaskInput { title?: unknown; description?: unknown; owner?: unknown; dueOn?: unknown; status?: unknown }
-export type TaskParent = { rockId: string } | { goalId: string } | { todoNodeId: string };
+export type TaskParent = { rockId: string } | { goalId: string } | { todoNodeId: string } | { issueId: string };
 
 type Queryable = Pick<DbPool, 'query'>;
 
@@ -71,7 +74,7 @@ interface RockRow {
   quarter_start: string; due_on: string; status: RockStatus; carried_from_id: string | null; position: number;
 }
 interface TaskRowShape {
-  task_id: string; node_id: string; kind: PlanTask['kind']; rock_id: string | null; goal_id: string | null; title: string; description: string | null;
+  task_id: string; node_id: string; kind: PlanTask['kind']; rock_id: string | null; goal_id: string | null; issue_id: string | null; title: string; description: string | null;
   owner: string; status: string; due_at: Date | null; created_at: Date; updated_at: Date;
 }
 
@@ -88,14 +91,14 @@ const rock = (r: RockRow): Rock => ({
   quarterStart: r.quarter_start, dueOn: r.due_on, status: r.status, carriedFromId: r.carried_from_id, position: r.position,
 });
 const planTask = (r: TaskRowShape): PlanTask => ({
-  taskId: r.task_id, nodeId: r.node_id, kind: r.kind, rockId: r.rock_id, goalId: r.goal_id, title: r.title, description: r.description ?? '',
+  taskId: r.task_id, nodeId: r.node_id, kind: r.kind, rockId: r.rock_id, goalId: r.goal_id, issueId: r.issue_id, title: r.title, description: r.description ?? '',
   owner: r.owner === 'curia' ? 'curia' : 'owner', status: r.status,
   // A due date is stored as noon UTC on that day, so the date read back is the one that was typed in any timezone.
   dueOn: r.due_at ? r.due_at.toISOString().slice(0, 10) : null, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
 });
 
 const TASK_SELECT = `
-  SELECT l.task_id, l.node_id, l.kind, l.rock_id, l.goal_id, t.title, t.description, t.owner, t.status, t.due_at, t.created_at, t.updated_at
+  SELECT l.task_id, l.node_id, l.kind, l.rock_id, l.goal_id, l.issue_id, t.title, t.description, t.owner, t.status, t.due_at, t.created_at, t.updated_at
   FROM venture_task_links l JOIN tasks t ON t.id = l.task_id`;
 
 function title(v: unknown, what: string): string {
@@ -296,6 +299,7 @@ export class TractionStore {
     let nodeId: string;
     let rockId: string | null = null;
     let goalId: string | null = null;
+    let issueId: string | null = null;
     if ('rockId' in parent) {
       if (!isUuid(parent.rockId)) throw new VentureError('A rock id is required');
       const r = await this.pool.query<{ node_id: string }>('SELECT node_id FROM venture_rocks WHERE id = $1', [parent.rockId]);
@@ -306,6 +310,11 @@ export class TractionStore {
       const g = await this.pool.query<{ node_id: string }>('SELECT node_id FROM venture_goals WHERE id = $1', [parent.goalId]);
       if (!g.rows[0]) throw new VentureError('No such goal', 'not_found');
       nodeId = g.rows[0].node_id; goalId = parent.goalId;
+    } else if ('issueId' in parent) {
+      if (!isUuid(parent.issueId)) throw new VentureError('An issue id is required');
+      const i = await this.pool.query<{ node_id: string }>('SELECT node_id FROM venture_issues WHERE id = $1', [parent.issueId]);
+      if (!i.rows[0]) throw new VentureError('No such issue', 'not_found');
+      nodeId = i.rows[0].node_id; issueId = parent.issueId;
     } else {
       if (!isUuid(parent.todoNodeId)) throw new VentureError('A business id is required');
       nodeId = parent.todoNodeId;
@@ -321,6 +330,7 @@ export class TractionStore {
       }
       if (rockId !== null) await this.requireLiveRock(client, rockId);
       if (goalId !== null) await this.requireOpenGoal(client, nodeId, goalId);
+      if (issueId !== null) await this.requireOpenIssue(client, nodeId, issueId);
       const limit = kind === 'todo' ? MAX_OPEN_TODOS : MAX_TASKS_PER_PARENT;
       const count = kind === 'todo'
         ? await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM venture_task_links l JOIN tasks t ON t.id = l.task_id WHERE l.node_id = $1 AND l.kind = 'todo' AND t.status NOT IN ('done','cancelled')`, [nodeId])
@@ -330,7 +340,7 @@ export class TractionStore {
         agentId: 'coordinator', title: text.title, ...(text.description !== '' ? { description: text.description } : {}),
         owner: text.owner === 'curia' ? 'curia' : 'ceo', ...(dueOn ? { dueAt: dueMoment(dueOn) } : {}), createdBy: 'owner-console',
       }, client);
-      await client.query(`INSERT INTO venture_task_links (task_id, node_id, kind, rock_id, goal_id) VALUES ($1, $2, $3, $4, $5)`, [row.id, nodeId, kind, rockId, goalId]);
+      await client.query(`INSERT INTO venture_task_links (task_id, node_id, kind, rock_id, goal_id, issue_id) VALUES ($1, $2, $3, $4, $5, $6)`, [row.id, nodeId, kind, rockId, goalId, issueId]);
       return row;
     });
     await this.tasks.announceManualTask(made);
@@ -391,6 +401,12 @@ export class TractionStore {
     if (rows[0].status === 'dropped') throw new VentureError('That goal was dropped', 'conflict');
   }
 
+  private async requireOpenIssue(db: Queryable, nodeId: string, issueId: string): Promise<void> {
+    const { rows } = await db.query<{ status: string }>('SELECT status FROM venture_issues WHERE id = $1 AND node_id = $2', [issueId, nodeId]);
+    if (!rows[0]) throw new VentureError('No such issue in this business', 'not_found');
+    if (rows[0].status !== 'open') throw new VentureError('That issue is not open', 'conflict');
+  }
+
   private async requireLiveRock(db: Queryable, rockId: string): Promise<void> {
     const { rows } = await db.query<{ status: RockStatus }>('SELECT status FROM venture_rocks WHERE id = $1', [rockId]);
     if (!rows[0]) throw new VentureError('No such rock', 'not_found');
@@ -398,24 +414,8 @@ export class TractionStore {
   }
 
   /** Run a change in a transaction that holds the business's row, so changes to one business queue up and none lands on an archived one. */
-  private async inNode<T>(nodeId: string, work: (client: Queryable, node: NodeRow) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const locked = await client.query<NodeRow>(
-        'SELECT id, name, fiscal_year_start_month, timezone, archived_at FROM venture_nodes WHERE id = $1 FOR UPDATE', [nodeId]);
-      const node = locked.rows[0];
-      if (!node) throw new VentureError('No such business', 'not_found');
-      if (node.archived_at) throw new VentureError('Restore the business before changing its plan', 'conflict');
-      const done = await work(client, node);
-      await client.query('COMMIT');
-      return done;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+  private inNode<T>(nodeId: string, work: (client: Queryable, node: NodeRow) => Promise<T>): Promise<T> {
+    return inLiveNode(this.pool, nodeId, work);
   }
 }
 

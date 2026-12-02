@@ -23,7 +23,9 @@ export interface Rock {
 }
 export type PlanTaskKind = 'rock_task' | 'goal_task' | 'todo';
 export interface PlanTask {
-  taskId: string; nodeId: string; kind: PlanTaskKind; rockId: string | null; goalId: string | null; title: string; description: string;
+  taskId: string; nodeId: string; kind: PlanTaskKind; rockId: string | null; goalId: string | null;
+  /** The issue a to-do came from, if any. */
+  issueId: string | null; title: string; description: string;
   owner: Person; status: string; dueOn: string | null; createdAt: string; updatedAt: string;
 }
 export interface BelowRock { nodeId: string; nodeName: string; rock: Rock }

@@ -7,7 +7,7 @@ import { useTheme } from '../hooks/useTheme.js';
 import type { VentureLoad } from './venture-data.js';
 import '../styles/projects.css';
 
-export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos';
+export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues';
 
 /**
  * Layout shared by the Projects pages: sidebar, topbar and a tab bar. The tabs that belong to one business appear once
@@ -42,6 +42,9 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
                 </Link>
                 <Link to="/projects/$nodeId/todos" params={{ nodeId }} className={`ven-tab${active === 'todos' ? ' is-active' : ''}`} aria-current={active === 'todos' ? 'page' : undefined}>
                   To-dos
+                </Link>
+                <Link to="/projects/$nodeId/issues" params={{ nodeId }} className={`ven-tab${active === 'issues' ? ' is-active' : ''}`} aria-current={active === 'issues' ? 'page' : undefined}>
+                  Issues
                 </Link>
               </>
             )}

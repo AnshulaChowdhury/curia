@@ -3,7 +3,7 @@ import type { Goal, PlanTask, Rock } from './traction-data.js';
 import { groupRocks, isFinished, openGoals, progressOf, quarterLabel, shiftQuarterStart, shortDay, tasksOf } from './traction-utils.js';
 
 const task = (id: string, over: Partial<PlanTask> = {}): PlanTask => ({
-  taskId: id, nodeId: 'n', kind: 'rock_task', rockId: 'r1', goalId: null, title: id, description: '', owner: 'owner', status: 'open', dueOn: null,
+  taskId: id, nodeId: 'n', kind: 'rock_task', rockId: 'r1', goalId: null, issueId: null, title: id, description: '', owner: 'owner', status: 'open', dueOn: null,
   createdAt: '2031-01-01T00:00:00Z', updatedAt: '2031-01-01T00:00:00Z', ...over,
 });
 const rock = (id: string, over: Partial<Rock> = {}): Rock => ({

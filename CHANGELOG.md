@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Issues list** — ranked issues worked in three steps, to-dos from them, long-term ones on the vision. (ADR-088)
 - **Rocks and to-dos** — goals, 90-day rocks and their tasks for each business, plus weekly to-dos. (ADR-087)
 - **Manual-only tasks** — plan tasks that no heartbeat, plan or schedule ever wakes. (ADR-086)
 - **Projects page** — nested businesses, each with a versioned vision you draft and adopt. (ADR-085)

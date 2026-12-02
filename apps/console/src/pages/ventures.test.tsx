@@ -15,6 +15,9 @@ vi.mock('../components/Sidebar.js', () => ({ Sidebar: () => <nav aria-label="Mai
 vi.mock('../components/Topbar.js', () => ({ Topbar: ({ title }: { title: string }) => <h1>{title}</h1> }));
 vi.mock('../hooks/useTheme.js', () => ({ useTheme: () => ['light', () => undefined] }));
 
+// The vision page also lists the long-term issues; the other tests have none to show.
+vi.mock('./issues-data.js', () => ({ issuesClient: { loadIssues: async () => ({ state: 'locked' }) } }));
+
 import { Projects, type ProjectsClient } from './ProjectsPage.js';
 import { Vision, type VisionClient } from './VisionPage.js';
 import { VentureFailed, createVentureClient, type VentureNode, type VisionContent, type VisionVersion, type VisionView } from './venture-data.js';
@@ -232,6 +235,14 @@ describe('Vision', () => {
     expect(button('Add a core value')!.disabled).toBe(true);
     await click(button('Remove core value 1')!);
     expect(host.querySelectorAll('.ven-value')).toHaveLength(7);
+  });
+
+  it('lists the open long-term issues, read-only, with a way to the issues list', async () => {
+    const mk = (id: string, title: string, horizon: 'short_term' | 'long_term', status = 'open') => ({ id, title, horizon, status });
+    const issues = { loadIssues: vi.fn(async () => ({ state: 'ok' as const, data: { nodes: [], issues: [mk('1', 'Open a second site', 'long_term'), mk('2', 'Fix the till', 'short_term'), mk('3', 'Old idea', 'long_term', 'dropped')] } })) };
+    const { host } = await show(<Vision nodeId="n1" client={client(view())} issues={issues as never} />);
+    expect([...host.querySelectorAll('[aria-labelledby="ven-longterm-h"] li')].map(li => li.textContent)).toEqual(['Open a second site']);
+    expect(host.querySelector('[aria-labelledby="ven-longterm-h"] a')!.getAttribute('href')).toBe('/projects/n1/issues');
   });
 
   it('says no such business when the id is unknown, and Locked when signed out', async () => {

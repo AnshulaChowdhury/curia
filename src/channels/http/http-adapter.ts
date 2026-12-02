@@ -41,6 +41,8 @@ import { knowledgeGraphRoutes } from './routes/kg.js';
 import { taskRoutes } from './routes/tasks.js';
 import { ventureRoutes } from './routes/ventures.js';
 import { ventureTractionRoutes } from './routes/ventures-traction.js';
+import { ventureIssueRoutes } from './routes/ventures-issues.js';
+import { IssueStore } from '../../ventures/issue-store.js';
 import { TractionStore } from '../../ventures/traction-store.js';
 import { NodeStore } from '../../ventures/node-store.js';
 import { VisionStore } from '../../ventures/vision-store.js';
@@ -729,9 +731,10 @@ export class HttpAdapter implements Channel {
       });
       // Goals, rocks and their tasks make manual-only tasks through the task repository (ADR-087).
       if (this.config.taskRepo) {
-        await this.app.register(ventureTractionRoutes, {
-          logger, traction: new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
-        });
+        const traction = new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC');
+        await this.app.register(ventureTractionRoutes, { logger, traction, webAppBootstrapSecret, sessions });
+        // The issues list (ADR-088); a to-do made from an issue goes through the same store.
+        await this.app.register(ventureIssueRoutes, { logger, issues: new IssueStore(pool), traction, webAppBootstrapSecret, sessions });
       }
       await this.app.register(contactRoutes, {
         ...consoleBase,
