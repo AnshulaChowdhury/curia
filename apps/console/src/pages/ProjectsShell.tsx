@@ -1,0 +1,70 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link } from '@tanstack/react-router';
+import { MobileMenuContext } from '../context/MobileMenu.js';
+import { Sidebar } from '../components/Sidebar.js';
+import { Topbar } from '../components/Topbar.js';
+import { useTheme } from '../hooks/useTheme.js';
+import type { VentureLoad } from './venture-data.js';
+import '../styles/projects.css';
+
+export type ProjectsTab = 'overview' | 'vision';
+
+/**
+ * Layout shared by the Projects pages: sidebar, topbar and a tab bar. The tabs that belong to one business appear once
+ * a business is chosen; later steps add Rocks, Scorecard and the rest beside Vision.
+ */
+export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTab; nodeId?: string; children: ReactNode }) {
+  const [theme, setTheme] = useTheme();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset['mobileSidebar'] = mobileOpen ? 'open' : '';
+  }, [mobileOpen]);
+
+  return (
+    <MobileMenuContext.Provider value={{ open: mobileOpen, setOpen: setMobileOpen }}>
+      <div className="app-root">
+        <Sidebar activeView="projects" theme={theme} onThemeChange={setTheme} />
+        {mobileOpen && <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} aria-hidden="true" />}
+        <main className="main">
+          <Topbar title="Projects" />
+          <nav className="ven-tabs" aria-label="Projects sections">
+            <Link to="/projects" className={`ven-tab${active === 'overview' ? ' is-active' : ''}`} aria-current={active === 'overview' ? 'page' : undefined}>
+              Businesses
+            </Link>
+            {nodeId && (
+              <Link
+                to="/projects/$nodeId/vision"
+                params={{ nodeId }}
+                className={`ven-tab${active === 'vision' ? ' is-active' : ''}`}
+                aria-current={active === 'vision' ? 'page' : undefined}
+              >
+                Vision
+              </Link>
+            )}
+          </nav>
+          <div className="ven-scroll">
+            <div className="ven-body">{children}</div>
+          </div>
+        </main>
+      </div>
+    </MobileMenuContext.Provider>
+  );
+}
+
+/** Shown when the server answers 401 or 403, or fails. Never renders partial data. */
+export function ProjectsGate({ load }: { load: VentureLoad<unknown> | null }) {
+  if (!load) return <p className="dash-card-quiet" role="status">Loading…</p>;
+  if (load.state === 'locked') {
+    return (
+      <div className="dash-card" role="alert">
+        <h3 className="dash-card-title">Locked</h3>
+        <p className="dash-card-quiet">Projects are private to the owner. Sign in as the owner to see them.</p>
+      </div>
+    );
+  }
+  if (load.state === 'error') {
+    return <div className="dash-card" role="alert"><p className="dash-card-quiet">{load.message}</p></div>;
+  }
+  return null;
+}

@@ -12,6 +12,7 @@ import {
   IconDocument,
   IconPerson,
   IconChecklist,
+  IconTarget,
   IconClock,
   IconSettings,
   IconWand,
@@ -37,6 +38,7 @@ interface SidebarProps {
 const ROUTES: Record<string, string> = {
   dashboard: '/',
   chat:     '/chat',
+  projects: '/projects',
   kg:       '/kg',
   documents: '/documents',
   contacts: '/contacts',
@@ -305,6 +307,7 @@ export function Sidebar({ activeView, theme, onThemeChange }: SidebarProps) {
       <div className="nav-group">
         {item('dashboard', 'Home', <IconHome />)}
         {item('chat', 'Chat', <IconChat />)}
+        {item('projects', 'Projects', <IconTarget />)}
 
         {collapsed ? (
           // Icon rail: no group headers; each group's pages as icons, set apart by a divider.

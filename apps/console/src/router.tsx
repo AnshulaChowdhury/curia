@@ -47,6 +47,8 @@ const BudgetCategorizePage = lazy(() => import('./pages/BudgetCategorizePage'));
 const SheetPage = lazy(() => import('./pages/SheetPage'));
 const BudgetConnectBankPage = lazy(() => import('./pages/BudgetConnectBankPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage'));
+const VisionPage = lazy(() => import('./pages/VisionPage'));
 const KgPage = lazy(() => import('./pages/KgPage'));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
 const ChatPage = lazy(() => import('./pages/ChatPage'));
@@ -237,6 +239,18 @@ const booksExpensesRoute = createRoute({
   component: ExpenseReportsPage,
 });
 
+const projectsRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: '/projects',
+  component: ProjectsPage,
+});
+
+const projectsVisionRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: '/projects/$nodeId/vision',
+  component: VisionPage,
+});
+
 const budgetRoute = createRoute({
   getParentRoute: () => authedRoute,
   path: '/budget',
@@ -365,6 +379,8 @@ const routeTree = rootRoute.addChildren([
   authedRoute.addChildren([
     dashboardRoute,
     chatRoute,
+    projectsRoute,
+    projectsVisionRoute,
     setupRoute,
     contactsRoute,
     jobsRoute,

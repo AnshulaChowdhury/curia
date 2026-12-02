@@ -96,6 +96,17 @@ export function IconChecklist({ size }: IconProps) {
   );
 }
 
+/** A target: the business's vision and what it is aiming at. */
+export function IconTarget({ size }: IconProps) {
+  return (
+    <Icon size={size}>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="2" />
+    </Icon>
+  );
+}
+
 export function IconClock({ size }: IconProps) {
   return (
     <Icon size={size}>

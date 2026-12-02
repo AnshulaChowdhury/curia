@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Projects page** — nested businesses, each with a versioned vision you draft and adopt. (ADR-085)
 - **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
 - **Proposal categories** — put proposed amounts or comments on another category before applying.
 - **Budget comments** — on categories, months and amounts; assistant comments need your approval.

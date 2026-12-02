@@ -39,6 +39,9 @@ import { antfarmAssetsRoutes } from './routes/antfarm-assets.js';
 import { consoleRoutes } from './routes/console.js';
 import { knowledgeGraphRoutes } from './routes/kg.js';
 import { taskRoutes } from './routes/tasks.js';
+import { ventureRoutes } from './routes/ventures.js';
+import { NodeStore } from '../../ventures/node-store.js';
+import { VisionStore } from '../../ventures/vision-store.js';
 import { contactRoutes } from './routes/contacts.js';
 import { chatRoutes } from './routes/chat.js';
 import { legacyKgAliasRoutes } from './routes/legacy-kg-aliases.js';
@@ -717,6 +720,10 @@ export class HttpAdapter implements Channel {
         ...consoleBase,
         contactService: this.config.contactService,
         taskRepo: this.config.taskRepo,
+      });
+      // Projects: the owner's businesses and their visions (ADR-085). Plain stores on the pool; no agent can reach them.
+      await this.app.register(ventureRoutes, {
+        logger, nodes: new NodeStore(pool), vision: new VisionStore(pool), webAppBootstrapSecret, sessions,
       });
       await this.app.register(contactRoutes, {
         ...consoleBase,
