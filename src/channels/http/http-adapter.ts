@@ -45,6 +45,8 @@ import { ventureIssueRoutes } from './routes/ventures-issues.js';
 import { IssueStore } from '../../ventures/issue-store.js';
 import { ventureScorecardRoutes } from './routes/ventures-scorecard.js';
 import { ScorecardStore } from '../../ventures/scorecard-store.js';
+import { ventureMeetingRoutes } from './routes/ventures-meetings.js';
+import { MeetingStore } from '../../ventures/meeting-store.js';
 import { TractionStore } from '../../ventures/traction-store.js';
 import { NodeStore } from '../../ventures/node-store.js';
 import { VisionStore } from '../../ventures/vision-store.js';
@@ -739,8 +741,11 @@ export class HttpAdapter implements Channel {
         const issueStore = new IssueStore(pool);
         await this.app.register(ventureIssueRoutes, { logger, issues: issueStore, traction, webAppBootstrapSecret, sessions });
         // The weekly scorecard (ADR-089); a week that misses its target can raise an issue.
-        await this.app.register(ventureScorecardRoutes, {
-          logger, scorecard: new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
+        const scorecard = new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC');
+        await this.app.register(ventureScorecardRoutes, { logger, scorecard, webAppBootstrapSecret, sessions });
+        // The weekly meeting (ADR-090) reads the scorecard, rocks, to-dos and issues, and changes none of them.
+        await this.app.register(ventureMeetingRoutes, {
+          logger, meetings: new MeetingStore(pool, scorecard, traction, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
         });
       }
       await this.app.register(contactRoutes, {

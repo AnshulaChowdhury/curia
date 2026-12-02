@@ -97,3 +97,14 @@ a.ven-node-name:focus-visible { outline: 2px solid var(--app-primary); outline-o
 .ven-cell.is-off .ven-cell-btn { background: color-mix(in srgb, var(--app-destructive) 16%, transparent); }
 .ven-cell.is-none .ven-cell-btn { color: var(--app-fg-muted); }
 .ven-cell.is-picked .ven-cell-btn { border-color: var(--app-primary); }
+
+/* Meeting */
+.ven-steps { display: flex; flex-wrap: wrap; gap: 6px; }
+.ven-step-btn { padding: 6px 10px; font: inherit; font-size: 12px; color: var(--app-fg-muted); background: transparent; border: 1px solid var(--app-border); border-radius: 16px; cursor: pointer; }
+.ven-step-btn:hover { color: var(--app-fg); }
+.ven-step-btn:focus-visible { outline: 2px solid var(--app-primary); outline-offset: 1px; }
+.ven-step-btn.is-active { color: var(--app-fg); border-color: var(--app-primary); font-weight: 600; }
+.ven-past { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--app-border); }
+.ven-notes { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.ven-notes dt { font-size: 12px; font-weight: 600; color: var(--app-fg-muted); }
+.ven-notes dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
