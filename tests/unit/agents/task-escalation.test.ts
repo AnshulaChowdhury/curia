@@ -36,6 +36,7 @@ function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'social-media',
     createdBy: 'coordinator',
     tags: ['resumable'],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };

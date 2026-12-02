@@ -412,10 +412,12 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // keyset pages so we no longer silently truncate at the old 100-task cap (#1433). If its
     // safety ceiling is hit, `truncated` is true — surface it here (and in the result) so a
     // partial task set is visible rather than mistaken for full coverage.
-    const { tasks: openTasks, truncated: openTasksTruncated } = await ctx.taskRepo.listAllTasks({
+    const { tasks: everyOpenTask, truncated: openTasksTruncated } = await ctx.taskRepo.listAllTasks({
       owner: 'ceo',
       statuses: ['open', 'in_progress'],
     });
+    // A task in a business plan is worked by hand: sent mail never completes it, even with a high-confidence match (ADR-086).
+    const openTasks = everyOpenTask.filter(t => !t.manualOnly);
     if (openTasksTruncated) {
       ctx.log.warn(
         { openTasksConsidered: openTasks.length },

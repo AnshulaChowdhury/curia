@@ -44,6 +44,7 @@ function makeTaskRow(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'coordinator',
     createdBy: 'coordinator',
     tags: [],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };

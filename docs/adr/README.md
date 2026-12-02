@@ -114,3 +114,4 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [083](083-the-owner-may-move-a-proposed-comment-to-another-category.md) | The owner may put a waiting comment on any open category before applying it | Accepted |
 | [084](084-projected-net-worth-includes-what-is-left-of-this-month.md) | Projected net worth starts with this month: today plus budgeted income not yet received, less budget not yet spent, with later months running on from it | Accepted |
 | [085](085-projects-are-ongoing-businesses-with-a-versioned-vision.md) | Projects are ongoing businesses in their own owner-only tables, nested, each with a versioned vision that is drafted, adopted and kept as history | Accepted |
+| [086](086-tasks-in-a-business-plan-are-worked-by-hand.md) | Tasks in a business plan are marked manual-only: no heartbeat, plan, continuation or other wake starts them, and the database refuses one | Accepted |

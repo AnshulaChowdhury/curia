@@ -83,7 +83,7 @@ function makeMem(seed: Record<string, string> = {}): EntityMemory & { __values: 
   } as unknown as EntityMemory & { __values: Map<string, string> };
 }
 
-function makeCtx(): ToolContext & {
+function makeCtx(manualIds: string[] = []): ToolContext & {
   __completed: string[];
   __mem: ReturnType<typeof makeMem>;
   __sendNotification: ReturnType<typeof vi.fn>;
@@ -100,6 +100,7 @@ function makeCtx(): ToolContext & {
     priority: number;
     tags: string[];
     progress: Record<string, unknown>;
+    manualOnly?: boolean;
   }> = {
     '11111111-1111-4111-8111-111111111111': {
       id: '11111111-1111-4111-8111-111111111111',
@@ -129,6 +130,8 @@ function makeCtx(): ToolContext & {
       progress: {},
     },
   };
+
+  for (const id of manualIds) tasks[id]!.manualOnly = true;
 
   return {
     agentId: 'ceo-inbox',
@@ -213,6 +216,18 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(payload.body).toContain(`Reply \`undo task ${undoN}\` or \`dismiss task ${undoN}\`.`);
     expect(payload.body).toContain(`Reply \`confirm task ${confirmN}\` or \`dismiss task ${confirmN}\`.`);
     expect(payload.body).not.toContain('11111111-1111-4111-8111-111111111111');
+  });
+
+  it('never completes, or asks about, a task worked by hand under a business plan, even on a high-confidence match (ADR-086)', async () => {
+    const ctx = makeCtx(['11111111-1111-4111-8111-111111111111']);
+    const result = await handler.execute(ctx);
+    expect(result.success).toBe(true);
+    expect(ctx.__completed).toEqual([]);
+    const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+    expect(Object.keys(digest)).not.toContain('11111111-1111-4111-8111-111111111111');
+    // The rest of the queue is handled as before, and the skipped candidate is dropped rather than retried.
+    expect(digest['22222222-2222-4222-8222-222222222222'].kind).toBe('confirm');
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
   });
 
   it('numbers a new item around the numbers already in the digest and keeps a retried item number', async () => {

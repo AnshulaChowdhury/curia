@@ -46,6 +46,7 @@ function sampleTask(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'social-media',
     createdBy: 'coordinator',
     tags: ['resumable'],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };
@@ -72,6 +73,10 @@ describe('isContinuationEligible', () => {
     expect(isContinuationEligible(sampleTask())).toBe(true);
     expect(isContinuationEligible(sampleTask({ progress: {}, errorBudget: {}, tags: [] }))).toBe(false);
     expect(isContinuationEligible(sampleTask({ progress: {}, errorBudget: { resumable: true }, tags: ['resumable'] }))).toBe(false);
+  });
+
+  it('never continues a task that is worked by hand (ADR-086)', () => {
+    expect(isContinuationEligible(sampleTask({ manualOnly: true }))).toBe(false);
   });
 });
 

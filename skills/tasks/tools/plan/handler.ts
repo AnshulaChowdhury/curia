@@ -95,6 +95,9 @@ export class PlanHandler implements ToolHandler {
     if (TERMINAL_STATUSES.has(parent.status)) {
       return { success: false, error: `Task ${taskId} is in a terminal state` };
     }
+    if (parent.manualOnly) {
+      return { success: false, error: 'That task belongs to a business plan and is worked by hand, so it cannot be planned into subtasks.' };
+    }
 
     const resumableCeilings = ctx.resumableCeilings ?? DEFAULT_RESUMABLE_CEILINGS;
 

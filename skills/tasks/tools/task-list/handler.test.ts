@@ -41,6 +41,7 @@ function makeListRow(overrides: Partial<TaskListRow> = {}): TaskListRow {
     sourceAgentId: 'coordinator',
     createdBy: 'coordinator',
     tags: ['board-prep'],
+    manualOnly: false,
     originator: null,
     nextWakeAt: null,
     ...overrides,
@@ -120,6 +121,24 @@ describe('TaskListHandler', () => {
     expect(data.tasks[0]!.title).toBe('Write Q3 report');
     // Last progress note from progress.notes
     expect(data.tasks[0]!.last_progress_note).toBe('Started outline');
+  });
+
+  it('marks tasks worked by hand, and says not to start them unasked (ADR-086)', async () => {
+    const taskRepo = makeTaskRepo({ listTasks: vi.fn().mockResolvedValue([makeListRow({ manualOnly: true }), makeListRow({ id: '00000000-0000-0000-0000-000000000002' })]) });
+
+    const result = await new TaskListHandler().execute(makeCtx({ input: {}, taskRepo }));
+
+    const data = (result as { success: true; data: { tasks: Array<{ manual_only: boolean }>; note?: string } }).data;
+    expect(data.tasks.map(t => t.manual_only)).toEqual([true, false]);
+    expect(data.note).toMatch(/do not start one unless the principal asks/i);
+  });
+
+  it('adds no note when none is worked by hand', async () => {
+    const taskRepo = makeTaskRepo({ listTasks: vi.fn().mockResolvedValue([makeListRow()]) });
+
+    const result = await new TaskListHandler().execute(makeCtx({ input: {}, taskRepo }));
+
+    expect((result as { success: true; data: { note?: string } }).data.note).toBeUndefined();
   });
 
   it('passes comma-separated statuses as array to TaskRepo.listTasks', async () => {

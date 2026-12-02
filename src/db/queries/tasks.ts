@@ -27,6 +27,8 @@ export interface DbTaskRow {
   source_agent_id: string | null;
   created_by: string;
   tags: string[];
+  // Migration 150: a task nothing runs on its own (ADR-086).
+  manual_only: boolean;
   // TaskOriginator lineage (migration 065). JSONB → object; null on pre-065 rows.
   originator: Record<string, unknown> | null;
 }
@@ -56,6 +58,9 @@ export interface TaskRow {
   sourceAgentId: string | null;
   createdBy: string;
   tags: string[];
+  /** True for a task that belongs to a business plan and is worked by hand: no heartbeat, plan, continuation or
+   *  scheduled wake ever starts it (ADR-086). One-way: never cleared. */
+  manualOnly: boolean;
   /** Immutable lineage stamped at creation (migration 065). Null = no lineage (pre-065 or
    *  unstamped) → treated as agent / no-bypass by the effective-standing ladder. */
   originator: TaskOriginator | null;
@@ -85,6 +90,7 @@ export function mapTaskRow(row: DbTaskRow): TaskRow {
     sourceAgentId: row.source_agent_id,
     createdBy: row.created_by,
     tags: row.tags,
+    manualOnly: row.manual_only === true,
     // JSONB round-trips to a plain object; runtime shape is validated by callers that act on it.
     originator: (row.originator as unknown as TaskOriginator | null) ?? null,
   };
@@ -156,6 +162,8 @@ export async function selectHeartbeatCandidates(
          -- A wake that stayed open through its disposition turn is flagged and
          -- must not be revived. A person closes, cancels, or reschedules it (#1951).
          AND NOT ('needs-disposition' = ANY(t.tags))
+         -- A task in a business plan is worked by hand; nothing wakes it on its own (ADR-086).
+         AND NOT t.manual_only
          AND (t.blocked_by_task_id IS NULL OR EXISTS (
                SELECT 1 FROM tasks b
                WHERE b.id = t.blocked_by_task_id AND b.status IN ('done','cancelled')))
@@ -213,7 +221,7 @@ export async function getTaskById(pool: Pool, taskId: string): Promise<TaskRow |
     `SELECT id, agent_id, intent_anchor, status, progress, error_budget, conversation_id,
             created_at, updated_at, title, description, owner, waiting_on_contact_id,
             waiting_on_text, parent_task_id, blocked_by_task_id, priority, due_at,
-            source, source_agent_id, created_by, tags, originator
+            source, source_agent_id, created_by, tags, manual_only, originator
        FROM tasks WHERE id = $1`,
     [taskId],
   );

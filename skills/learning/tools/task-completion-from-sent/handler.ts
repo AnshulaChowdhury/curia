@@ -94,6 +94,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       const eligible =
         !!task &&
         task.owner === 'ceo' &&
+        // Worked by hand under a business plan: never completed from sent mail (ADR-086).
+        !task.manualOnly &&
         ACTIVE_TASK_STATUSES.has(task.status);
       if (!eligible) {
         skipped += 1;

@@ -138,7 +138,7 @@ export class BriefingService {
       ),
       this.count(
         `SELECT count(*)::int AS n FROM tasks
-         WHERE owner = 'curia' AND status = ANY($1::text[])`,
+         WHERE owner = 'curia' AND NOT manual_only AND status = ANY($1::text[])`,
         [OPEN_TASK_STATUSES],
       ),
     ]);

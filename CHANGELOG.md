@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Manual-only tasks** — plan tasks that no heartbeat, plan or schedule ever wakes. (ADR-086)
 - **Projects page** — nested businesses, each with a versioned vision you draft and adopt. (ADR-085)
 - **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
 - **Proposal categories** — put proposed amounts or comments on another category before applying.

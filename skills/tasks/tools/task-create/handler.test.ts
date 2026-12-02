@@ -58,6 +58,7 @@ function makeTaskRow(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'coordinator',
     createdBy: 'coordinator',
     tags: [],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };
@@ -554,6 +555,18 @@ describe('optional reference ids (#2328)', () => {
     expect(result.success).toBe(true);
     expect(getTask).toHaveBeenCalledTimes(1);
     expect(createTask.mock.calls[0]![0].parentTask).toBe(parent);
+  });
+
+  it('refuses a parent that is worked by hand and creates nothing (ADR-086)', async () => {
+    const createTask = vi.fn();
+    const getTask = vi.fn().mockResolvedValue(makeTaskRow({ id: presentTaskId, manualOnly: true }));
+    const ctx = makeCtx({ input: { title: 'Follow-up', parent_task_id: presentTaskId }, taskRepo: makeTaskRepo({ createTask, getTask }) });
+
+    const result = await new TaskCreateHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    expect((result as { success: false; error: string }).error).toMatch(/worked by hand.*cannot have subtasks/i);
+    expect(createTask).not.toHaveBeenCalled();
   });
 
   it('returns contact not found for a missing waiting_on_contact_id and does not insert', async () => {
