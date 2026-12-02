@@ -12,12 +12,16 @@ import {
 } from './scorecard-data.js';
 import { PERSON_LABEL, type Person } from './traction-data.js';
 import type { VentureLoad, VentureNode } from './venture-data.js';
-import { cellState, cellText, formatValue, goalLabel, shiftWeek, weekLabel } from './scorecard-utils.js';
+import { cellState, cellText, formatValue, goalLabel, pulledNote, shiftWeek, weekLabel } from './scorecard-utils.js';
+import { metricsClient, type Measure, type Source, type SourceOptions } from './metrics-data.js';
 import { pathNames } from './venture-utils.js';
 
 export type ScorecardPageClient = Pick<typeof scorecardClient,
   'loadScorecard' | 'createMeasurable' | 'updateMeasurable' | 'archiveMeasurable' | 'restoreMeasurable' | 'setValue' | 'setMembers' | 'raiseIssue'>;
 
+/** What a measurable can be pulled from, read when the form opens. */
+export interface PullOptions { source: Source; measures: Measure[]; options: SourceOptions | null }
+export type ScorecardMetrics = Pick<typeof metricsClient, 'loadSources' | 'loadOptions'>;
 interface Loaded { card: ScorecardData; nodes: VentureNode[] }
 const said = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong.');
 const SUMMABLE_BY_DEFAULT: Record<Unit, boolean> = { currency: true, count: true, hours: true, percent: false, number: false };
@@ -41,8 +45,8 @@ function MemberPicker({ candidates, chosen, onChange }: { candidates: Candidate[
   );
 }
 
-function MeasurableForm({ initial, candidates, busy, submit, onSubmit, onCancel }: {
-  initial?: Measurable; candidates: Candidate[]; busy: boolean; submit: string; onSubmit: Save<MeasurableInput>; onCancel: () => void;
+function MeasurableForm({ initial, candidates, pull, busy, submit, onSubmit, onCancel }: {
+  initial?: Measurable; candidates: Candidate[]; pull?: PullOptions | null; busy: boolean; submit: string; onSubmit: Save<MeasurableInput>; onCancel: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [unit, setUnit] = useState<Unit>(initial?.unit ?? 'count');
@@ -54,14 +58,22 @@ function MeasurableForm({ initial, candidates, busy, submit, onSubmit, onCancel 
   const [summable, setSummable] = useState(initial?.summable ?? SUMMABLE_BY_DEFAULT.count);
   const [rollup, setRollup] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
+  const [pulling, setPulling] = useState(false);
+  const [measureKey, setMeasureKey] = useState('');
+  const [choices, setChoices] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const measure = pulling && pull ? pull.measures.find(m => m.key === measureKey) ?? null : null;
   const matching = candidates.filter(c => c.unit === unit && (unit !== 'currency' || c.currency === currency.toUpperCase()));
 
   async function go(e: FormEvent) {
     e.preventDefault();
     const body: MeasurableInput = { name, owner, direction, target: amount(target), targetHigh: direction === 'between' ? amount(targetHigh) : null };
-    if (!initial) {
+    if (!initial && measure && pull) {
+      body.unit = measure.unit;
+      if (measure.unit === 'currency') body.currency = pull.options?.currency ?? currency;
+      body.source = { sourceId: pull.source.id, measureKey: measure.key, params: Object.fromEntries(Object.entries(choices).filter(([k, v]) => v !== '' && measure.params.includes(k))) };
+    } else if (!initial) {
       body.unit = unit;
       if (unit === 'currency') body.currency = currency;
       if (rollup) body.memberIds = members; else body.summable = summable;
@@ -74,12 +86,33 @@ function MeasurableForm({ initial, candidates, busy, submit, onSubmit, onCancel 
       <label className="bud-field" htmlFor={`${id}-n`}><span>Measurable</span>
         <input id={`${id}-n`} className="bud-input" type="text" required maxLength={120} value={name} onChange={e => setName(e.target.value)} />
       </label>
-      <label className="bud-field" htmlFor={`${id}-u`}><span>Kind of number</span>
+      {!initial && pull && (
+        <label className="ven-check ven-wide"><input type="checkbox" checked={pulling} onChange={e => { setPulling(e.target.checked); setRollup(false); setMeasureKey(e.target.checked ? pull.measures[0]?.key ?? '' : ''); setChoices({}); }} /> Pull the number from {pull.source.name}</label>
+      )}
+      {measure && pull && (
+        <>
+          <label className="bud-field" htmlFor={`${id}-m`}><span>Pull</span>
+            <select id={`${id}-m`} className="bud-input" value={measureKey} onChange={e => { setMeasureKey(e.target.value); setChoices({}); }}>
+              {pull.measures.map(m => <option key={m.key} value={m.key}>{m.label}{m.captureOnly ? ' (as of now)' : ''}</option>)}
+            </select>
+          </label>
+          {measure.params.map(param => (
+            <label key={param} className="bud-field" htmlFor={`${id}-p-${param}`}><span>{param === 'location' ? 'Location' : 'Class'}</span>
+              <select id={`${id}-p-${param}`} className="bud-input" value={choices[param] ?? ''} onChange={e => setChoices({ ...choices, [param]: e.target.value })}>
+                <option value="">All of the company</option>
+                {(pull.options?.choices[param] ?? []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          ))}
+          {measure.captureOnly && <p className="bud-hint ven-wide">A balance is kept only from the day it is read; past weeks cannot be filled in.</p>}
+        </>
+      )}
+      {!measure && <label className="bud-field" htmlFor={`${id}-u`}><span>Kind of number</span>
         <select id={`${id}-u`} className="bud-input" value={unit} disabled={!!initial} onChange={e => { const u = e.target.value as Unit; setUnit(u); setSummable(SUMMABLE_BY_DEFAULT[u]); setMembers([]); }}>
           {(Object.keys(UNIT_LABEL) as Unit[]).map(u => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
         </select>
-      </label>
-      {unit === 'currency' && (
+      </label>}
+      {!measure && unit === 'currency' && (
         <label className="bud-field" htmlFor={`${id}-c`}><span>Currency</span>
           <input id={`${id}-c`} className="bud-input" type="text" maxLength={3} value={currency} disabled={!!initial} onChange={e => setCurrency(e.target.value.toUpperCase())} />
         </label>
@@ -98,7 +131,7 @@ function MeasurableForm({ initial, candidates, busy, submit, onSubmit, onCancel 
         </label>
       )}
       <PersonSelect label="Who" value={owner} onChange={setOwner} />
-      {!initial && (
+      {!initial && !measure && (
         <>
           <label className="ven-check ven-wide"><input type="checkbox" checked={rollup} onChange={e => { setRollup(e.target.checked); setMembers([]); }} /> Add up the same number of the businesses below</label>
           {rollup ? <div className="ven-wide"><MemberPicker candidates={matching} chosen={members} onChange={setMembers} /></div> : (
@@ -115,7 +148,7 @@ function MeasurableForm({ initial, candidates, busy, submit, onSubmit, onCancel 
   );
 }
 
-export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string; client?: ScorecardPageClient }) {
+export function Scorecard({ nodeId, client = scorecardClient, metrics }: { nodeId: string; client?: ScorecardPageClient; metrics?: ScorecardMetrics }) {
   const [load, setLoad] = useState<VentureLoad<Loaded> | null>(null);
   const [ending, setEnding] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -125,6 +158,7 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
   const [picked, setPicked] = useState<{ id: string; week: string } | null>(null);
   const [typed, setTyped] = useState('');
   const [members, setMembers] = useState<string[] | null>(null);
+  const [pull, setPull] = useState<PullOptions | null>(null);
   const asked = useRef(0);
 
   // Only the latest answer is applied.
@@ -134,6 +168,19 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
     if (asked.current === mine) setLoad(result);
   }, [client, nodeId, ending]);
   useEffect(() => { void refresh(); }, [refresh]);
+  // When the form for a new measurable opens, find out what it could be pulled from (the first source that is switched on).
+  useEffect(() => {
+    if (!adding || !metrics) return;
+    let live = true;
+    void (async () => {
+      const sources = await metrics.loadSources();
+      const source = sources.state === 'ok' ? sources.data.sources.find(s => s.enabled) : undefined;
+      if (!live || sources.state !== 'ok' || !source) { if (live) setPull(null); return; }
+      const options = await metrics.loadOptions(source.id);
+      if (live) setPull({ source, measures: sources.data.measures[source.kind] ?? [], options: options.state === 'ok' ? options.data : null });
+    })();
+    return () => { live = false; };
+  }, [adding, metrics]);
 
   const data = load?.state === 'ok' ? load.data : null;
   const card = data?.card ?? null;
@@ -196,7 +243,7 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
             {archived && <p className="bud-hint" role="status">This business is archived. Restore it on the Businesses tab to change its scorecard.</p>}
             {adding && (
               <MeasurableForm
-                candidates={card.candidates} busy={disabled} submit="Add measurable" onCancel={() => setAdding(false)}
+                candidates={card.candidates} pull={pull} busy={disabled} submit="Add measurable" onCancel={() => setAdding(false)}
                 onSubmit={async body => {
                   const failed = await change(() => client.createMeasurable(nodeId, body), `Added ${body.name?.trim() ?? 'the measurable'}.`);
                   if (!failed) setAdding(false);
@@ -221,7 +268,7 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
                       <tr key={r.id}>
                         <th scope="row" className="ven-grid-name">
                           <span className="ven-rock-title">{r.name}</span>
-                          <span className="ven-kind">{PERSON_LABEL[r.owner]}{r.sourceKind === 'rollup' ? ', adds up businesses below' : ''}</span>
+                          <span className="ven-kind">{PERSON_LABEL[r.owner]}{r.sourceKind === 'rollup' ? ', adds up businesses below' : r.sourceKind === 'connector' ? ', pulled from a source' : ''}</span>
                           <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} aria-label={`Edit ${r.name}`} onClick={() => { setEditing(editing === r.id ? null : r.id); setAdding(false); }}>Edit</button>
                         </th>
                         <td className="bud-hint">{goalLabel(r)}</td>
@@ -230,7 +277,7 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
                           const text = cellText(r, c);
                           return (
                             <td key={w} className={`ven-cell is-${cellState(c)}${picked?.id === r.id && picked.week === w ? ' is-picked' : ''}`}>
-                              <button type="button" className="ven-cell-btn" aria-label={`${r.name}, week of ${w}${text ? `: ${text}` : ', no number'}`} onClick={() => pick(r, w)}>{text || '–'}</button>
+                              <button type="button" className="ven-cell-btn" aria-label={`${r.name}, week of ${w}${text ? `: ${text}` : ', no number'}${c?.pulled?.state === 'partial' && !c.entered ? ', so far' : ''}`} onClick={() => pick(r, w)}>{text || '–'}</button>
                             </td>
                           );
                         })}
@@ -265,14 +312,20 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
                 {goalLabel(row) ? `Goal: ${goalLabel(row)}. ` : 'No goal set. '}
                 {cell.value !== null ? `This week: ${formatValue(row, cell.value)}${cell.onTrack === true ? ', on track' : cell.onTrack === false ? ', off track' : ''}.` : 'No number for this week yet.'}
               </p>
-              {row.sourceKind === 'manual' ? (
+              {cell.pulled !== undefined && (
+                <p className="bud-hint">
+                  {cell.entered && cell.pulled && cell.pulled.value !== null ? `The source says ${formatValue(row, cell.pulled.value)}; the number you typed is used. ` : ''}
+                  {pulledNote(cell)}
+                </p>
+              )}
+              {row.sourceKind !== 'rollup' ? (
                 <form className="ven-form" onSubmit={e => { e.preventDefault(); void inline(() => client.setValue(row.id, picked.week, Number(typed)), `Saved ${row.name}, week of ${weekLabel(picked.week)}.`); }}>
-                  <label className="bud-field" htmlFor="ven-typed"><span>Number</span>
+                  <label className="bud-field" htmlFor="ven-typed"><span>{row.sourceKind === 'connector' ? 'Your own number (replaces the source\'s)' : 'Number'}</span>
                     <input id="ven-typed" className="bud-input" type="number" step="any" value={typed} onChange={e => setTyped(e.target.value)} />
                   </label>
                   <div className="ven-form-actions">
                     <button type="submit" className="btn btn-primary btn-sm" disabled={disabled || typed.trim() === '' || Number.isNaN(Number(typed))}>Save number</button>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || !cell.entered} onClick={() => void inline(() => client.setValue(row.id, picked.week, null), 'Cleared.')}>Clear the week</button>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || !cell.entered} onClick={() => void inline(() => client.setValue(row.id, picked.week, null), 'Cleared.')}>{row.sourceKind === 'connector' ? 'Use the source\'s number' : 'Clear the week'}</button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPicked(null)}>Close</button>
                   </div>
                 </form>
@@ -321,5 +374,5 @@ export function Scorecard({ nodeId, client = scorecardClient }: { nodeId: string
 
 export default function ScorecardRoute() {
   const { nodeId } = useParams({ from: '/authed/projects/$nodeId/scorecard' });
-  return <Scorecard nodeId={nodeId} />;
+  return <Scorecard nodeId={nodeId} metrics={metricsClient} />;
 }

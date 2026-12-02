@@ -1,6 +1,7 @@
 // scorecard-store.ts — a business's weekly scorecard (ADR-089): a handful of measurables, each with a target and an owner,
 // and one number per week typed in by the owner. A measurable may instead add up the same measurable of the businesses
-// under it (a roll-up).
+// under it (a roll-up), or be pulled from a data source (ADR-092): the source's number shows unless the owner typed one,
+// and the owner's number always wins.
 //
 // A week with no number is missing, never zero, and a roll-up with any member missing is missing too, shown as "2 of 3
 // reported" rather than a partial total. A week is Monday to Sunday, named by its Monday. The target in force when a number
@@ -35,13 +36,20 @@ const NAME_INDEX = 'venture_measurables_name_idx';
 
 export interface Measurable {
   id: string; nodeId: string; name: string; unit: Unit; currency: string | null; direction: Direction; target: number | null; targetHigh: number | null;
-  owner: Person; summable: boolean; timeAgg: TimeAgg; sourceKind: 'manual' | 'rollup'; position: number; archivedAt: string | null;
+  owner: Person; summable: boolean; timeAgg: TimeAgg; sourceKind: SourceKindOfMeasurable; position: number; archivedAt: string | null;
+  /** For a measurable pulled from a data source: which source, which of its measures, and the choices that pick the part of it. */
+  source: { sourceId: string; measureKey: string; params: Record<string, string> } | null;
 }
+export type SourceKindOfMeasurable = 'manual' | 'rollup' | 'connector';
+/** What a data source says for a week, beside what the owner typed. */
+export interface PulledValue { value: number | null; state: 'ok' | 'partial' | 'missing'; provisional: boolean }
 export interface Cell {
   /** The number for the week, or null when it is missing. */
   value: number | null;
-  /** Typed in by the owner (as against added up from the businesses below). */
+  /** Typed in by the owner (as against added up from the businesses below, or pulled from a source). */
   entered: boolean;
+  /** For a measurable pulled from a source: what the source said for the week. `value` is the owner's number when they typed one. */
+  pulled?: PulledValue | null;
   /** For a roll-up: how many of its measurables have a number for the week. */
   reported?: { have: number; total: number };
   /** Whether the number meets its target; null when there is no number or no target. */
@@ -53,7 +61,7 @@ export interface ScorecardRow extends Measurable {
   cells: Record<string, Cell>;
 }
 /** A measurable of a business under this one, which a roll-up here could add up. */
-export interface Candidate { id: string; name: string; nodeId: string; nodeName: string; unit: Unit; currency: string | null; sourceKind: 'manual' | 'rollup' }
+export interface Candidate { id: string; name: string; nodeId: string; nodeName: string; unit: Unit; currency: string | null; sourceKind: SourceKindOfMeasurable }
 export interface Scorecard {
   node: { id: string; name: string; timezone: string | null };
   /** The Monday of the week it is now in the business's timezone. */
@@ -67,19 +75,36 @@ export interface Scorecard {
 export interface MeasurableInput {
   name?: unknown; unit?: unknown; currency?: unknown; direction?: unknown; target?: unknown; targetHigh?: unknown; owner?: unknown;
   summable?: unknown; timeAgg?: unknown; memberIds?: unknown;
+  /** Pull this from a data source: {sourceId, measureKey, params?}. The unit, how it adds up and its time aggregation come from the source. */
+  source?: unknown;
+}
+
+/** The slice of the data sources a measurable is checked against when it is made. */
+export interface SourceResolver {
+  resolve(sourceId: string, measureKey: string, params: unknown): Promise<{ unit: Unit; summable: boolean; timeAgg: TimeAgg; params: Record<string, string> }>;
 }
 
 type Queryable = Pick<DbPool, 'query'>;
 
+interface StoredValue {
+  typed: number | null;
+  pulled: PulledValue;
+  snapshot: { direction: Direction; target: number | null; targetHigh: number | null } | null;
+  /** What a roll-up adds for the week, or null when it has no number to add. */
+  counted: number | null;
+}
+
 interface NodeInfo { id: string; name: string; timezone: string | null }
 interface MRow {
   id: string; node_id: string; name: string; unit: Unit; currency: string | null; direction: Direction; target: number | null; target_high: number | null;
-  owner: Person; summable: boolean; time_agg: TimeAgg; source_kind: 'manual' | 'rollup'; position: number; archived_at: Date | null;
+  owner: Person; summable: boolean; time_agg: TimeAgg; source_kind: SourceKindOfMeasurable; position: number; archived_at: Date | null;
+  source_id: string | null; measure_key: string | null; params: Record<string, string>;
 }
-const M_COLUMNS = `id, node_id, name, unit, currency, direction, target::float8 AS target, target_high::float8 AS target_high, owner, summable, time_agg, source_kind, position, archived_at`;
+const M_COLUMNS = `id, node_id, name, unit, currency, direction, target::float8 AS target, target_high::float8 AS target_high, owner, summable, time_agg, source_kind, position, archived_at, source_id, measure_key, params`;
 const measurable = (r: MRow): Measurable => ({
   id: r.id, nodeId: r.node_id, name: r.name, unit: r.unit, currency: r.currency, direction: r.direction, target: r.target, targetHigh: r.target_high,
   owner: r.owner, summable: r.summable, timeAgg: r.time_agg, sourceKind: r.source_kind, position: r.position, archivedAt: r.archived_at ? r.archived_at.toISOString() : null,
+  source: r.source_id && r.measure_key ? { sourceId: r.source_id, measureKey: r.measure_key, params: r.params } : null,
 });
 
 /** Whether a number meets a target. No target means nothing to meet; null. */
@@ -123,6 +148,8 @@ export class ScorecardStore {
     private readonly issues: Pick<IssueStore, 'createFrom'>,
     /** The instance's timezone, for a business that names none: which week is the current one. */
     private readonly defaultTimezone = 'UTC',
+    /** Checks a measurable pulled from a data source; without it none can be made. */
+    private readonly sources: SourceResolver | null = null,
   ) {}
 
   // -- reading --------------------------------------------------------------------------------------------------
@@ -158,13 +185,17 @@ export class ScorecardStore {
       const m = measurable(r);
       const cells: Record<string, Cell> = {};
       for (const week of weeks) {
-        if (r.source_kind === 'manual') {
+        if (r.source_kind !== 'rollup') {
           const v = stored.get(`${r.id}|${week}`);
           const snap = v?.snapshot ?? { direction: m.direction, target: m.target, targetHigh: m.targetHigh };
-          cells[week] = { value: v?.value ?? null, entered: v !== undefined, onTrack: meetsTarget(v?.value ?? null, snap.direction, snap.target, snap.targetHigh) };
+          const shown = v?.typed ?? v?.pulled?.value ?? null;
+          cells[week] = {
+            value: shown, entered: v?.typed !== null && v?.typed !== undefined, onTrack: meetsTarget(shown, snap.direction, snap.target, snap.targetHigh),
+            ...(r.source_kind === 'connector' ? { pulled: v?.pulled ?? null } : {}),
+          };
         } else {
           const own = leaves.get(r.id) ?? [];
-          const got = own.flatMap(id => { const v = leafValues.get(`${id}|${week}`); return v ? [v.value] : []; });
+          const got = own.flatMap(id => { const n = leafValues.get(`${id}|${week}`)?.counted ?? null; return n === null ? [] : [n]; });
           const complete = own.length > 0 && got.length === own.length;
           const value = complete ? Math.round(got.reduce((a, b) => a + b, 0) * 10_000) / 10_000 : null;
           cells[week] = { value, entered: false, reported: { have: got.length, total: own.length }, onTrack: meetsTarget(value, m.direction, m.target, m.targetHigh) };
@@ -173,7 +204,7 @@ export class ScorecardStore {
       return { ...m, members: members.rows.filter(x => x.parent_id === r.id).map(x => ({ id: x.id, name: x.name, nodeId: x.node_id, nodeName: x.node_name })), cells };
     });
 
-    const candidates = await this.pool.query<{ id: string; name: string; node_id: string; node_name: string; unit: Unit; currency: string | null; source_kind: 'manual' | 'rollup' }>(
+    const candidates = await this.pool.query<{ id: string; name: string; node_id: string; node_name: string; unit: Unit; currency: string | null; source_kind: SourceKindOfMeasurable }>(
       `WITH RECURSIVE down AS (
          SELECT id FROM venture_nodes WHERE parent_id = $1 AND archived_at IS NULL
          UNION ALL
@@ -193,16 +224,19 @@ export class ScorecardStore {
 
   async createMeasurable(nodeId: string, input: MeasurableInput): Promise<Measurable> {
     if (!isUuid(nodeId)) throw new VentureError('A business id is required');
-    const unit = oneOf(input.unit, UNITS, 'unit');
     const memberIds = input.memberIds === undefined || input.memberIds === null ? null : input.memberIds;
+    const pulled = input.source === undefined || input.source === null ? null : await this.resolveSource(input.source);
+    if (pulled !== null && memberIds !== null) throw new VentureError('A measurable is pulled from a source or adds up others, not both');
+    const unit = pulled ? pulled.unit : oneOf(input.unit, UNITS, 'unit');
+    if (pulled && input.unit !== undefined && input.unit !== pulled.unit) throw new VentureError(`That measure is in ${pulled.unit}`);
     const direction = input.direction === undefined ? 'at_least' : oneOf(input.direction, DIRECTIONS, 'direction');
     const target = optionalAmount(input.target, 'The target');
     const targetHigh = optionalAmount(input.targetHigh, 'The high target');
     if (direction === 'between' && target !== null && (targetHigh === null || targetHigh < target)) throw new VentureError('A range needs a high target at least as big as the low one');
     const values = {
       name: name(input.name), unit, currency: currencyOf(unit, input.currency), owner: oneOf(input.owner, ['owner', 'curia'] as const, 'owner'),
-      timeAgg: input.timeAgg === undefined ? 'sum' : oneOf(input.timeAgg, TIME_AGGS, 'timeAgg'),
-      summable: memberIds !== null ? true : input.summable === undefined ? defaultSummable(unit) : bool(input.summable, 'summable'),
+      timeAgg: pulled ? pulled.timeAgg : input.timeAgg === undefined ? 'sum' : oneOf(input.timeAgg, TIME_AGGS, 'timeAgg'),
+      summable: pulled ? pulled.summable : memberIds !== null ? true : input.summable === undefined ? defaultSummable(unit) : bool(input.summable, 'summable'),
     };
     try {
       return await inLiveNode(this.pool, nodeId, async (client) => {
@@ -210,9 +244,10 @@ export class ScorecardStore {
         if (count.rows[0]!.n >= MAX_MEASURABLES) throw new VentureError(`There are already ${MAX_MEASURABLES} measurables`, 'conflict');
         const next = await client.query<{ p: number }>('SELECT coalesce(max(position) + 1, 0)::int AS p FROM venture_measurables WHERE node_id = $1', [nodeId]);
         const made = await client.query<MRow>(
-          `INSERT INTO venture_measurables (node_id, name, unit, currency, direction, target, target_high, owner, summable, time_agg, source_kind, position)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${M_COLUMNS}`,
-          [nodeId, values.name, values.unit, values.currency, direction, target, targetHigh, values.owner, values.summable, values.timeAgg, memberIds !== null ? 'rollup' : 'manual', next.rows[0]!.p]);
+          `INSERT INTO venture_measurables (node_id, name, unit, currency, direction, target, target_high, owner, summable, time_agg, source_kind, position, source_id, measure_key, params)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb) RETURNING ${M_COLUMNS}`,
+          [nodeId, values.name, values.unit, values.currency, direction, target, targetHigh, values.owner, values.summable, values.timeAgg,
+            pulled ? 'connector' : memberIds !== null ? 'rollup' : 'manual', next.rows[0]!.p, pulled?.sourceId ?? null, pulled?.measureKey ?? null, JSON.stringify(pulled?.params ?? {})]);
         const row = made.rows[0]!;
         if (memberIds !== null) await this.replaceMembers(client, row, memberIds);
         return measurable(row);
@@ -221,6 +256,17 @@ export class ScorecardStore {
       if (isUniqueViolation(err, NAME_INDEX)) throw new VentureError('A measurable with that name is already on the scorecard', 'conflict');
       throw err;
     }
+  }
+
+  /** A pulled measurable's source and measure, checked against the source. */
+  private async resolveSource(source: unknown): Promise<{ sourceId: string; measureKey: string; params: Record<string, string>; unit: Unit; summable: boolean; timeAgg: TimeAgg }> {
+    if (this.sources === null) throw new VentureError('No data source is set up', 'conflict');
+    if (typeof source !== 'object' || source === null || Array.isArray(source)) throw new VentureError('source must be {sourceId, measureKey}');
+    const { sourceId, measureKey, params } = source as Record<string, unknown>;
+    if (typeof sourceId !== 'string' || !isUuid(sourceId)) throw new VentureError('A source id is required');
+    if (typeof measureKey !== 'string' || measureKey === '') throw new VentureError('Say which measure to pull');
+    const got = await this.sources.resolve(sourceId, measureKey, params);
+    return { sourceId, measureKey, ...got };
   }
 
   /**
@@ -240,7 +286,10 @@ export class ScorecardStore {
         const set = (column: string, value: unknown) => { values.push(value); sets.push(`${column} = $${values.length}`); };
         if (patch.name !== undefined) set('name', name(patch.name));
         if (patch.owner !== undefined) set('owner', oneOf(patch.owner, ['owner', 'curia'] as const, 'owner'));
-        if (patch.timeAgg !== undefined) set('time_agg', oneOf(patch.timeAgg, TIME_AGGS, 'timeAgg'));
+        if (patch.timeAgg !== undefined) {
+          if (row.source_kind === 'connector') throw new VentureError('How a pulled measurable adds up over time comes from its source', 'conflict');
+          set('time_agg', oneOf(patch.timeAgg, TIME_AGGS, 'timeAgg'));
+        }
         const direction = patch.direction === undefined ? row.direction : oneOf(patch.direction, DIRECTIONS, 'direction');
         const target = patch.target === undefined ? row.target : optionalAmount(patch.target, 'The target');
         const targetHigh = patch.targetHigh === undefined ? row.target_high : optionalAmount(patch.targetHigh, 'The high target');
@@ -254,6 +303,9 @@ export class ScorecardStore {
           if (summable !== row.summable) set('summable', summable);
         }
         if (patch.unit !== undefined || patch.currency !== undefined) {
+          if (row.source_kind === 'connector' && (patch.unit !== undefined && patch.unit !== row.unit || patch.currency !== undefined && patch.currency !== row.currency)) {
+            throw new VentureError('The unit of a pulled measurable comes from its source', 'conflict');
+          }
           const unit = patch.unit === undefined ? row.unit : oneOf(patch.unit, UNITS, 'unit');
           // A currency carries over only to a money measurable; changing to another unit drops it.
           const currency = currencyOf(unit, patch.currency !== undefined ? patch.currency : unit === 'currency' ? row.currency : null);
@@ -322,13 +374,21 @@ export class ScorecardStore {
       const row = found.rows[0];
       if (!row) throw new VentureError('No such measurable', 'not_found');
       if (row.archived_at) throw new VentureError('Restore the measurable before entering numbers', 'conflict');
-      if (row.source_kind !== 'manual') throw new VentureError('A roll-up adds up the businesses below it. Enter the numbers there.', 'conflict');
+      if (row.source_kind === 'rollup') throw new VentureError('A roll-up adds up the businesses below it. Enter the numbers there.', 'conflict');
       const current = this.currentWeek(node);
       if (week > current) throw new VentureError('That week has not started yet');
       if (week < shiftWeeks(current, -MAX_WEEKS_BACK)) throw new VentureError(`Numbers can go back ${MAX_WEEKS_BACK} weeks`);
       if (clearing) {
-        await client.query('DELETE FROM venture_metric_values WHERE measurable_id = $1 AND period_start = $2', [id, week]);
-        return { value: null, entered: false, onTrack: null };
+        // Clearing the owner's number brings back what the source said; a week with neither is removed.
+        const left = await client.query<{ value: number | null; state: PulledValue['state']; provisional: boolean }>(
+          `UPDATE venture_metric_values SET override_value = NULL, overridden_at = NULL, updated_at = now() WHERE measurable_id = $1 AND period_start = $2
+           RETURNING value::float8 AS value, state, provisional`, [id, week]);
+        const back = left.rows[0];
+        // A week the owner typed and no source ever read has nothing left; one a source read keeps what it said.
+        await client.query('DELETE FROM venture_metric_values WHERE measurable_id = $1 AND period_start = $2 AND override_value IS NULL AND value IS NULL AND run_id IS NULL AND computed_at IS NULL', [id, week]);
+        const pulled = row.source_kind === 'connector' && back ? { value: back.value, state: back.state, provisional: back.provisional } : null;
+        const shown = pulled?.value ?? null;
+        return { value: shown, entered: false, onTrack: meetsTarget(shown, row.direction, row.target, row.target_high), ...(row.source_kind === 'connector' ? { pulled } : {}) };
       }
       const snapshot = { direction: row.direction, target: row.target, targetHigh: row.target_high };
       await client.query(
@@ -337,7 +397,14 @@ export class ScorecardStore {
          ON CONFLICT (measurable_id, period_start) DO UPDATE
            SET override_value = EXCLUDED.override_value, overridden_at = now(), target_snapshot = EXCLUDED.target_snapshot, updated_at = now()`,
         [id, week, number, JSON.stringify(snapshot)]);
-      return { value: number, entered: true, onTrack: meetsTarget(number, row.direction, row.target, row.target_high) };
+      const kept = row.source_kind === 'connector'
+        ? await client.query<{ value: number | null; state: PulledValue['state']; provisional: boolean }>('SELECT value::float8 AS value, state, provisional FROM venture_metric_values WHERE measurable_id = $1 AND period_start = $2', [id, week])
+        : null;
+      const was = kept?.rows[0];
+      return {
+        value: number, entered: true, onTrack: meetsTarget(number, row.direction, row.target, row.target_high),
+        ...(row.source_kind === 'connector' ? { pulled: was ? { value: was.value, state: was.state, provisional: was.provisional } : null } : {}),
+      };
     });
   }
 
@@ -442,14 +509,24 @@ export class ScorecardStore {
     return rows.length > 0;
   }
 
-  /** The numbers typed in for these measurables in these weeks, keyed `id|week`. */
-  private async values(db: Queryable, ids: string[], weeks: string[]): Promise<Map<string, { value: number; snapshot: { direction: Direction; target: number | null; targetHigh: number | null } | null }>> {
-    const out = new Map<string, { value: number; snapshot: { direction: Direction; target: number | null; targetHigh: number | null } | null }>();
+  /**
+   * What is kept for these measurables in these weeks, keyed `id|week`: the owner's number, what a source said, and the number a
+   * roll-up counts. A roll-up counts the owner's number, else a source's number for a week that is over; a week still open
+   * counts for nothing, so a roll-up never adds a half-finished week to a finished one.
+   */
+  private async values(db: Queryable, ids: string[], weeks: string[]): Promise<Map<string, StoredValue>> {
+    const out = new Map<string, StoredValue>();
     if (ids.length === 0) return out;
-    const { rows } = await db.query<{ measurable_id: string; period_start: string; value: number; target_snapshot: { direction: Direction; target: number | null; targetHigh: number | null } | null }>(
-      `SELECT measurable_id, to_char(period_start, 'YYYY-MM-DD') AS period_start, override_value::float8 AS value, target_snapshot
-       FROM venture_metric_values WHERE measurable_id = ANY($1::uuid[]) AND period_start = ANY($2::date[]) AND override_value IS NOT NULL`, [ids, weeks]);
-    for (const r of rows) out.set(`${r.measurable_id}|${r.period_start}`, { value: r.value, snapshot: r.target_snapshot });
+    const { rows } = await db.query<{
+      measurable_id: string; period_start: string; typed: number | null; value: number | null; state: PulledValue['state']; provisional: boolean;
+      target_snapshot: StoredValue['snapshot'];
+    }>(
+      `SELECT measurable_id, to_char(period_start, 'YYYY-MM-DD') AS period_start, override_value::float8 AS typed, value::float8 AS value, state, provisional, target_snapshot
+       FROM venture_metric_values WHERE measurable_id = ANY($1::uuid[]) AND period_start = ANY($2::date[]) AND (override_value IS NOT NULL OR value IS NOT NULL OR state = 'missing')`, [ids, weeks]);
+    for (const r of rows) {
+      const pulled = { value: r.value, state: r.state, provisional: r.provisional };
+      out.set(`${r.measurable_id}|${r.period_start}`, { typed: r.typed, pulled, snapshot: r.target_snapshot, counted: r.typed ?? (r.state === 'ok' ? r.value : null) });
+    }
     return out;
   }
 
@@ -478,7 +555,7 @@ export class ScorecardStore {
          SELECT r.root, m.child_id FROM r JOIN venture_rollup_members m ON m.parent_id = r.node
        )
        SELECT r.root, r.node AS leaf FROM r JOIN venture_measurables x ON x.id = r.node
-       WHERE x.source_kind = 'manual' AND ($2::boolean OR r.node <> r.root) ORDER BY r.root, r.node`, [ids, includeSelf]);
+       WHERE x.source_kind IN ('manual', 'connector') AND ($2::boolean OR r.node <> r.root) ORDER BY r.root, r.node`, [ids, includeSelf]);
     for (const r of rows) out.set(r.root, [...(out.get(r.root) ?? []), r.leaf]);
     return out;
   }

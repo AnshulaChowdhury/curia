@@ -14,16 +14,21 @@ export const DIRECTION_LABEL: Record<Direction, string> = { at_least: 'At least'
 
 export interface Measurable {
   id: string; nodeId: string; name: string; unit: Unit; currency: string | null; direction: Direction; target: number | null; targetHigh: number | null;
-  owner: Person; summable: boolean; timeAgg: 'sum' | 'last' | 'avg'; sourceKind: 'manual' | 'rollup'; position: number; archivedAt: string | null;
+  owner: Person; summable: boolean; timeAgg: 'sum' | 'last' | 'avg'; sourceKind: 'manual' | 'rollup' | 'connector'; position: number; archivedAt: string | null;
+  source?: { sourceId: string; measureKey: string; params: Record<string, string> } | null;
 }
+/** What a data source said for a week. */
+export interface PulledValue { value: number | null; state: 'ok' | 'partial' | 'missing'; provisional: boolean }
 export interface Cell {
   value: number | null; entered: boolean; reported?: { have: number; total: number }; onTrack: boolean | null;
+  /** For a measurable pulled from a source: what the source said. `value` is the owner's number when they typed one. */
+  pulled?: PulledValue | null;
 }
 export interface ScorecardRow extends Measurable {
   members: Array<{ id: string; name: string; nodeId: string; nodeName: string }>;
   cells: Record<string, Cell>;
 }
-export interface Candidate { id: string; name: string; nodeId: string; nodeName: string; unit: Unit; currency: string | null; sourceKind: 'manual' | 'rollup' }
+export interface Candidate { id: string; name: string; nodeId: string; nodeName: string; unit: Unit; currency: string | null; sourceKind: 'manual' | 'rollup' | 'connector' }
 export interface Scorecard {
   node: { id: string; name: string; timezone: string | null };
   currentWeek: string;
@@ -35,6 +40,8 @@ export interface Scorecard {
 export interface MeasurableInput {
   name?: string; unit?: Unit; currency?: string; direction?: Direction; target?: number | null; targetHigh?: number | null; owner?: Person;
   summable?: boolean; timeAgg?: 'sum' | 'last' | 'avg'; memberIds?: string[];
+  /** Pull the number from a data source instead of typing it. */
+  source?: { sourceId: string; measureKey: string; params?: Record<string, string> };
 }
 
 export function createScorecardClient(f: Fetcher = apiFetch) {

@@ -46,7 +46,7 @@ export async function ventureScorecardRoutes(app: FastifyInstance, options: Vent
   /** Only the fields named are passed on, and only those sent, so the store can tell an absent field from null. */
   const pick = (body: Body, fields: readonly string[]): Record<string, unknown> =>
     Object.fromEntries(fields.flatMap(f => (body !== undefined && body[f] !== undefined ? [[f, body[f]]] : [])));
-  const FIELDS = ['name', 'unit', 'currency', 'direction', 'target', 'targetHigh', 'owner', 'summable', 'timeAgg'] as const;
+  const FIELDS = ['name', 'unit', 'currency', 'direction', 'target', 'targetHigh', 'owner', 'summable', 'timeAgg'] as const; // plus memberIds and source, on creation only
 
   app.get<{ Params: { id: string }; Querystring: { weeks?: string; ending?: string } }>('/api/ventures/nodes/:id/scorecard', RATE, async (request, reply) => {
     if (!owner(request, reply) || !needId(reply, request.params.id, 'business')) return reply;
@@ -60,7 +60,7 @@ export async function ventureScorecardRoutes(app: FastifyInstance, options: Vent
   app.post<{ Params: { id: string }; Body: Body }>('/api/ventures/nodes/:id/measurables', RATE, async (request, reply) => {
     if (!owner(request, reply) || !needId(reply, request.params.id, 'business')) return reply;
     try {
-      return noStore(reply).status(201).send({ measurable: await scorecard.createMeasurable(request.params.id, pick(request.body, [...FIELDS, 'memberIds'])) });
+      return noStore(reply).status(201).send({ measurable: await scorecard.createMeasurable(request.params.id, pick(request.body, [...FIELDS, 'memberIds', 'source'])) });
     } catch (err) {
       return fail(reply, err);
     }
