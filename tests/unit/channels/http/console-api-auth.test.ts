@@ -60,7 +60,7 @@ describe('console API authentication', () => {
     await app.register(ventureMeetingRoutes, { ...shared, meetings: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(126);
+    expect(routes.length).toBeGreaterThanOrEqual(127);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

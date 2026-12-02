@@ -14,7 +14,7 @@ async function app(over: Record<string, unknown> = {}) {
   const traction = {
     traction: vi.fn(async () => ({ goals: [] })), todos: vi.fn(async () => []),
     createGoal: vi.fn(async () => ({ id: 'g' })), updateGoal: vi.fn(async () => ({ id: 'g' })),
-    createRock: vi.fn(async () => ({ id: 'r' })), updateRock: vi.fn(async () => ({ id: 'r' })),
+    createRock: vi.fn(async () => ({ id: 'r' })), updateRock: vi.fn(async () => ({ id: 'r' })), carryRock: vi.fn(async () => ({ rock: { id: 'r2' }, movedTasks: 2 })),
     createTask: vi.fn(async () => ({ taskId: 't' })), updateTask: vi.fn(async () => ({ taskId: 't' })), ...over,
   };
   const a = Fastify();
@@ -29,7 +29,7 @@ describe('/api/ventures goals, rocks and tasks', () => {
       ['GET', `/api/ventures/nodes/${ID}/traction`], ['GET', `/api/ventures/nodes/${ID}/todos`],
       ['POST', `/api/ventures/nodes/${ID}/goals`], ['PATCH', `/api/ventures/goals/${ID}`],
       ['POST', `/api/ventures/nodes/${ID}/rocks`], ['PATCH', `/api/ventures/rocks/${ID}`],
-      ['POST', `/api/ventures/rocks/${ID}/tasks`], ['POST', `/api/ventures/goals/${ID}/tasks`],
+      ['POST', `/api/ventures/rocks/${ID}/tasks`], ['POST', `/api/ventures/rocks/${ID}/carry`], ['POST', `/api/ventures/goals/${ID}/tasks`],
       ['POST', `/api/ventures/nodes/${ID}/todos`], ['PATCH', `/api/ventures/tasks/${ID}`],
     ] as const) {
       expect((await a.inject({ method, url, payload: method === 'GET' ? undefined : { title: 'x' } })).statusCode, `${method} ${url}`).toBe(401);
@@ -62,6 +62,13 @@ describe('/api/ventures goals, rocks and tasks', () => {
     expect(traction.createTask).toHaveBeenLastCalledWith({ todoNodeId: ID }, { title: 'Call', owner: 'owner', dueOn: '2031-01-02' });
     await a.inject({ method: 'PATCH', url: `/api/ventures/tasks/${ID}`, headers: auth, payload: { status: 'done', owner: 'curia', source: 'agent' } });
     expect(traction.updateTask).toHaveBeenCalledWith(ID, { status: 'done', owner: 'curia' });
+  });
+
+  it('carries a rock on into the next quarter', async () => {
+    const { a, traction } = await app();
+    const res = await a.inject({ method: 'POST', url: `/api/ventures/rocks/${ID}/carry`, headers: auth });
+    expect([res.statusCode, res.json()]).toEqual([201, { rock: { id: 'r2' }, movedTasks: 2 }]);
+    expect(traction.carryRock).toHaveBeenCalledWith(ID);
   });
 
   it('refuses an id that is not one', async () => {

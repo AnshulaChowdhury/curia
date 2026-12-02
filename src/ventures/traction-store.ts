@@ -10,7 +10,7 @@ import type { TaskRepo } from '../db/task-repo.js';
 import { isUuid } from '../util/uuid.js';
 import { VentureError } from './venture-error.js';
 import { day, words } from './vision-content.js';
-import { isQuarterStart, quarterOf, type Quarter } from './quarters.js';
+import { isQuarterStart, quarterOf, shiftQuarter, type Quarter } from './quarters.js';
 import { inLiveNode } from './node-tx.js';
 import { DateTime } from 'luxon';
 
@@ -288,6 +288,44 @@ export class TractionStore {
       if (sets.length > 0) await client.query(`UPDATE venture_rocks SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, values);
       const after = await client.query<RockRow>(`SELECT ${ROCK_COLUMNS} FROM venture_rocks WHERE id = $1`, [rockId]);
       return rock(after.rows[0]!);
+    });
+  }
+
+  /**
+   * Carry a rock on into the next quarter: a new rock there with the same words, owner and goal (when that goal is still
+   * live), remembering which it came from, and the tasks not yet done moved across. The old rock, if it was still on or off
+   * track, is marked not done. A rock is carried once, and a dropped one not at all.
+   */
+  async carryRock(rockId: string): Promise<{ rock: Rock; movedTasks: number }> {
+    if (!isUuid(rockId)) throw new VentureError('A rock id is required');
+    const found = await this.pool.query<{ node_id: string }>('SELECT node_id FROM venture_rocks WHERE id = $1', [rockId]);
+    if (!found.rows[0]) throw new VentureError('No such rock', 'not_found');
+    return this.inNode(found.rows[0].node_id, async (client, node) => {
+      const current = await client.query<RockRow & { goal_status: GoalStatus | null }>(
+        `SELECT ${ROCK_COLUMNS}, (SELECT g.status FROM venture_goals g WHERE g.id = venture_rocks.goal_id) AS goal_status
+         FROM venture_rocks WHERE id = $1 FOR UPDATE`, [rockId]);
+      const old = current.rows[0];
+      if (!old) throw new VentureError('No such rock', 'not_found');
+      if (old.status === 'dropped') throw new VentureError('A dropped rock is not carried on', 'conflict');
+      const already = await client.query('SELECT 1 FROM venture_rocks WHERE carried_from_id = $1 LIMIT 1', [rockId]);
+      if (already.rows.length > 0) throw new VentureError('That rock was already carried on', 'conflict');
+      const next = shiftQuarter(old.quarter_start, 1, node.fiscal_year_start_month);
+      const count = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM venture_rocks WHERE node_id = $1 AND quarter_start = $2', [old.node_id, next.start]);
+      if (count.rows[0]!.n >= MAX_ROCKS_PER_QUARTER) throw new VentureError(`There are already ${MAX_ROCKS_PER_QUARTER} rocks in the next quarter`, 'conflict');
+      const position = await client.query<{ p: number }>('SELECT coalesce(max(position) + 1, 0)::int AS p FROM venture_rocks WHERE node_id = $1 AND quarter_start = $2', [old.node_id, next.start]);
+      const goalId = old.goal_id !== null && old.goal_status !== null && old.goal_status !== 'dropped' ? old.goal_id : null;
+      const made = await client.query<RockRow>(
+        `INSERT INTO venture_rocks (node_id, goal_id, title, done_definition, owner, is_company_rock, quarter_start, due_on, carried_from_id, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${ROCK_COLUMNS}`,
+        [old.node_id, goalId, old.title, old.done_definition, old.owner, old.is_company_rock, next.start, next.end, rockId, position.rows[0]!.p]);
+      const created = made.rows[0]!;
+      const moved = await client.query(
+        `UPDATE venture_task_links l SET rock_id = $2 FROM tasks t
+         WHERE l.task_id = t.id AND l.rock_id = $1 AND t.status NOT IN ('done', 'cancelled')`, [rockId, created.id]);
+      if (old.status === 'on_track' || old.status === 'off_track') {
+        await client.query(`UPDATE venture_rocks SET status = 'not_done', updated_at = now() WHERE id = $1`, [rockId]);
+      }
+      return { rock: rock(created), movedTasks: moved.rowCount ?? 0 };
     });
   }
 

@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Quarterly and yearly planning** — review rocks, carry them on, rate six parts of the business, set the next quarter. (ADR-091)
 - **Weekly meeting** — a fixed agenda over the plan, with notes, a rating and a closing snapshot. (ADR-090)
 - **Weekly scorecard** — typed-in weekly numbers with targets, roll-ups across businesses, issues from missed weeks. (ADR-089)
 - **Issues list** — ranked issues worked in three steps, to-dos from them, long-term ones on the vision. (ADR-088)

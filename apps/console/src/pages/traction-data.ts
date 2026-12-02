@@ -74,6 +74,10 @@ export function createTractionClient(f: Fetcher = apiFetch) {
     async updateRock(rockId: string, patch: RockInput): Promise<Rock> {
       return (await call<{ rock: Rock }>(`/api/ventures/rocks/${enc(rockId)}`, 'PATCH', patch)).rock;
     },
+    /** Carry a rock on into the next quarter; its tasks not yet done go with it. */
+    async carryRock(rockId: string): Promise<{ rock: Rock; movedTasks: number }> {
+      return call<{ rock: Rock; movedTasks: number }>(`/api/ventures/rocks/${enc(rockId)}/carry`, 'POST');
+    },
     async createRockTask(rockId: string, input: TaskInput): Promise<PlanTask> {
       return (await call<{ task: PlanTask }>(`/api/ventures/rocks/${enc(rockId)}/tasks`, 'POST', input)).task;
     },

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Goal, PlanTask, Rock } from './traction-data.js';
-import { groupRocks, isFinished, openGoals, progressOf, quarterLabel, shiftQuarterStart, shortDay, tasksOf } from './traction-utils.js';
+import { fiscalYearOf, groupRocks, isFinished, openGoals, progressOf, quarterLabel, shiftQuarterStart, shortDay, tasksOf } from './traction-utils.js';
 
 const task = (id: string, over: Partial<PlanTask> = {}): PlanTask => ({
   taskId: id, nodeId: 'n', kind: 'rock_task', rockId: 'r1', goalId: null, issueId: null, title: id, description: '', owner: 'owner', status: 'open', dueOn: null,
@@ -42,5 +42,13 @@ describe('tasks and rocks', () => {
     expect([grouped.company.map(r => r.id), grouped.individual.map(r => r.id)]).toEqual([['b'], ['a']]);
     const goals = [{ id: 'g1', status: 'open' }, { id: 'g2', status: 'dropped' }] as Goal[];
     expect(openGoals(goals).map(g => g.id)).toEqual(['g1']);
+  });
+});
+
+describe('fiscalYearOf', () => {
+  it('runs from the month the year starts to the month before', () => {
+    expect(fiscalYearOf('2026-12-15', 1)).toEqual({ start: '2026-01-01', end: '2026-12-31' });
+    expect(fiscalYearOf('2027-02-10', 4)).toEqual({ start: '2026-04-01', end: '2027-03-31' });
+    expect(fiscalYearOf('2026-03-31', 4)).toEqual({ start: '2025-04-01', end: '2026-03-31' });
   });
 });
