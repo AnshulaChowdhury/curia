@@ -84,6 +84,11 @@ export class IssueStore {
   }
 
   async create(nodeId: string, input: IssueInput): Promise<Issue> {
+    return this.createFrom(nodeId, input, { source: 'manual', sourceRef: null });
+  }
+
+  /** Raise an issue that something else noticed (the scorecard, a rock, a meeting). Only one open issue per source and reference. */
+  async createFrom(nodeId: string, input: IssueInput, origin: { source: IssueSource; sourceRef: string | null }): Promise<Issue> {
     if (!isUuid(nodeId)) throw new VentureError('A business id is required');
     const values = {
       title: title(input.title), horizon: oneOf(input.horizon === undefined ? 'short_term' : input.horizon, HORIZONS, 'horizon'),
@@ -92,10 +97,14 @@ export class IssueStore {
     return inLiveNode(this.pool, nodeId, async (client) => {
       const open = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM venture_issues WHERE node_id = $1 AND status = 'open'`, [nodeId]);
       if (open.rows[0]!.n >= MAX_OPEN_ISSUES) throw new VentureError(`There are already ${MAX_OPEN_ISSUES} open issues`, 'conflict');
+      if (origin.sourceRef !== null) {
+        const same = await client.query(`SELECT 1 FROM venture_issues WHERE node_id = $1 AND source = $2 AND source_ref = $3 AND status = 'open'`, [nodeId, origin.source, origin.sourceRef]);
+        if (same.rows.length > 0) throw new VentureError('An issue about that is already open', 'conflict');
+      }
       const rank = await this.nextRank(client, nodeId, values.horizon);
       const made = await client.query<Row>(
-        `INSERT INTO venture_issues (node_id, horizon, title, detail, raised_by, rank) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
-        [nodeId, values.horizon, values.title, values.detail, values.raisedBy, rank]);
+        `INSERT INTO venture_issues (node_id, horizon, title, detail, raised_by, rank, source, source_ref) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${COLUMNS}`,
+        [nodeId, values.horizon, values.title, values.detail, values.raisedBy, rank, origin.source, origin.sourceRef]);
       return issue(made.rows[0]!, []);
     });
   }
