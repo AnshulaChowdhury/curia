@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Weekly scorecard** — typed-in weekly numbers with targets, roll-ups across businesses, issues from missed weeks. (ADR-089)
 - **Issues list** — ranked issues worked in three steps, to-dos from them, long-term ones on the vision. (ADR-088)
 - **Rocks and to-dos** — goals, 90-day rocks and their tasks for each business, plus weekly to-dos. (ADR-087)
 - **Manual-only tasks** — plan tasks that no heartbeat, plan or schedule ever wakes. (ADR-086)

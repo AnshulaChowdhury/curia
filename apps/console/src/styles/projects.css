@@ -79,3 +79,21 @@ a.ven-node-name:focus-visible { outline: 2px solid var(--app-primary); outline-o
 .ven-working { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .ven-step { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 8px; min-width: 0; }
 .ven-step legend { padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--app-fg-muted); }
+
+/* Scorecard */
+.ven-grid-wrap { overflow-x: auto; }
+.ven-grid { border-collapse: collapse; width: 100%; font-size: 13px; }
+.ven-grid th, .ven-grid td { padding: 6px 8px; border-top: 1px solid var(--app-border); text-align: right; white-space: nowrap; }
+.ven-grid thead th { border-top: none; font-size: 11px; font-weight: 600; color: var(--app-fg-muted); }
+.ven-grid thead th.is-now { color: var(--app-fg); }
+.ven-grid .ven-grid-name { text-align: left; white-space: normal; min-width: 180px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 400; border-top: none; }
+.ven-grid tbody tr { border-top: 1px solid var(--app-border); }
+.ven-grid td:nth-child(2) { text-align: left; }
+.ven-cell { padding: 2px; }
+.ven-cell-btn { width: 100%; min-width: 64px; padding: 5px 6px; font: inherit; color: var(--app-fg); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.ven-cell-btn:hover { border-color: var(--app-input-bd); }
+.ven-cell-btn:focus-visible { outline: 2px solid var(--app-primary); outline-offset: 1px; }
+.ven-cell.is-on .ven-cell-btn { background: color-mix(in srgb, var(--app-green) 16%, transparent); }
+.ven-cell.is-off .ven-cell-btn { background: color-mix(in srgb, var(--app-destructive) 16%, transparent); }
+.ven-cell.is-none .ven-cell-btn { color: var(--app-fg-muted); }
+.ven-cell.is-picked .ven-cell-btn { border-color: var(--app-primary); }

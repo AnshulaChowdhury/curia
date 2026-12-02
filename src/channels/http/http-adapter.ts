@@ -43,6 +43,8 @@ import { ventureRoutes } from './routes/ventures.js';
 import { ventureTractionRoutes } from './routes/ventures-traction.js';
 import { ventureIssueRoutes } from './routes/ventures-issues.js';
 import { IssueStore } from '../../ventures/issue-store.js';
+import { ventureScorecardRoutes } from './routes/ventures-scorecard.js';
+import { ScorecardStore } from '../../ventures/scorecard-store.js';
 import { TractionStore } from '../../ventures/traction-store.js';
 import { NodeStore } from '../../ventures/node-store.js';
 import { VisionStore } from '../../ventures/vision-store.js';
@@ -734,7 +736,12 @@ export class HttpAdapter implements Channel {
         const traction = new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC');
         await this.app.register(ventureTractionRoutes, { logger, traction, webAppBootstrapSecret, sessions });
         // The issues list (ADR-088); a to-do made from an issue goes through the same store.
-        await this.app.register(ventureIssueRoutes, { logger, issues: new IssueStore(pool), traction, webAppBootstrapSecret, sessions });
+        const issueStore = new IssueStore(pool);
+        await this.app.register(ventureIssueRoutes, { logger, issues: issueStore, traction, webAppBootstrapSecret, sessions });
+        // The weekly scorecard (ADR-089); a week that misses its target can raise an issue.
+        await this.app.register(ventureScorecardRoutes, {
+          logger, scorecard: new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
+        });
       }
       await this.app.register(contactRoutes, {
         ...consoleBase,
