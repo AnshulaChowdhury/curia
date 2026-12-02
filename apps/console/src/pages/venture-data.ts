@@ -48,7 +48,8 @@ export function stateForStatus(status: number): 'ok' | 'locked' | 'error' {
   return status >= 200 && status < 300 ? 'ok' : 'error';
 }
 
-export function createVentureClient(f: Fetcher = apiFetch) {
+/** The one way the Projects pages talk to the server: a call that raises the server's words, and a load that never throws. */
+export function ventureCaller(f: Fetcher = apiFetch) {
   async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
     const res = await f(path, {
       method,
@@ -70,6 +71,12 @@ export function createVentureClient(f: Fetcher = apiFetch) {
       return { state: 'error', message: `Could not load ${what}.` };
     }
   }
+
+  return { call, load };
+}
+
+export function createVentureClient(f: Fetcher = apiFetch) {
+  const { call, load } = ventureCaller(f);
 
   const node = (id: string) => `/api/ventures/nodes/${encodeURIComponent(id)}`;
 

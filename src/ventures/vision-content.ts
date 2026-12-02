@@ -49,7 +49,7 @@ export function emptyVision(): VisionContent {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Line breaks kept, other control characters turned into spaces, secrets removed. */
-function words(v: unknown, label: string, max: number): string {
+export function words(v: unknown, label: string, max: number): string {
   if (v === undefined || v === null) return '';
   if (typeof v !== 'string') throw new VentureError(`${label} must be text`);
   const text = redactSecrets(v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim());
@@ -58,7 +58,7 @@ function words(v: unknown, label: string, max: number): string {
   return text;
 }
 
-function day(v: unknown, label: string): string {
+export function day(v: unknown, label: string): string {
   const text = words(v, label, 10);
   if (text === '') return '';
   const real = DATE.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().startsWith(text);

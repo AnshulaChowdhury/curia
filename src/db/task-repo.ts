@@ -407,11 +407,11 @@ export class TaskRepo {
    * a plan, a continuation and every scheduled wake leave it alone. It is the owner's work (`source` is always 'ceo'),
    * assigned to the owner or to Curia: Curia's share waits until the owner asks for it in a chat.
    */
-  async createManualTask(params: CreateManualTaskParams): Promise<TaskRow> {
+  async createManualTask(params: CreateManualTaskParams, db?: DbQueryable): Promise<TaskRow> {
     const {
       agentId, title, description, owner, priority = 50, dueAt, tags = [], intentAnchor, createdBy, originator, progressNote,
     } = params;
-    const { rows } = await this.pool.query(
+    const { rows } = await (db ?? this.pool).query(
       `INSERT INTO tasks (
          agent_id, title, intent_anchor, description, status, progress, error_budget, owner,
          priority, due_at, tags, source, created_by, originator, manual_only
@@ -426,6 +426,13 @@ export class TaskRepo {
     );
     const task = mapTaskRow(rows[0] as DbTaskRow | undefined
       ?? (() => { throw new Error('task-repo: createManualTask INSERT returned no row'); })());
+    // Inside the caller's own transaction the row may still roll back, so the caller announces it once committed.
+    if (!db) await this.announceManualTask(task);
+    return task;
+  }
+
+  /** Tell the bus a manual-only task now exists. Called by createManualTask, or by its caller after its transaction commits. */
+  async announceManualTask(task: TaskRow): Promise<void> {
     try {
       await this.bus.publish('execution', createTaskCreated({
         taskId: task.id, title: task.title, owner: task.owner, source: task.source, sourceAgentId: task.sourceAgentId, agentId: task.agentId,
@@ -434,7 +441,6 @@ export class TaskRepo {
       this.logger.error({ busErr, taskId: task.id }, 'task-repo: bus publish failed after createManualTask');
     }
     this.logger.info({ taskId: task.id, title: task.title }, 'task-repo: created manual-only task');
-    return task;
   }
 
   /**

@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Rocks and to-dos** — goals, 90-day rocks and their tasks for each business, plus weekly to-dos. (ADR-087)
 - **Manual-only tasks** — plan tasks that no heartbeat, plan or schedule ever wakes. (ADR-086)
 - **Projects page** — nested businesses, each with a versioned vision you draft and adopt. (ADR-085)
 - **Transfers and savings** — label transfers between accounts and see saved against planned. (ADR-080)
