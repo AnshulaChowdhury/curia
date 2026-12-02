@@ -7,11 +7,11 @@ import { useTheme } from '../hooks/useTheme.js';
 import type { VentureLoad } from './venture-data.js';
 import '../styles/projects.css';
 
-export type ProjectsTab = 'overview' | 'vision';
+export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos';
 
 /**
  * Layout shared by the Projects pages: sidebar, topbar and a tab bar. The tabs that belong to one business appear once
- * a business is chosen; later steps add Rocks, Scorecard and the rest beside Vision.
+ * a business is chosen; later steps add the scorecard and the rest beside them.
  */
 export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTab; nodeId?: string; children: ReactNode }) {
   const [theme, setTheme] = useTheme();
@@ -33,14 +33,17 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
               Businesses
             </Link>
             {nodeId && (
-              <Link
-                to="/projects/$nodeId/vision"
-                params={{ nodeId }}
-                className={`ven-tab${active === 'vision' ? ' is-active' : ''}`}
-                aria-current={active === 'vision' ? 'page' : undefined}
-              >
-                Vision
-              </Link>
+              <>
+                <Link to="/projects/$nodeId/vision" params={{ nodeId }} className={`ven-tab${active === 'vision' ? ' is-active' : ''}`} aria-current={active === 'vision' ? 'page' : undefined}>
+                  Vision
+                </Link>
+                <Link to="/projects/$nodeId/rocks" params={{ nodeId }} className={`ven-tab${active === 'rocks' ? ' is-active' : ''}`} aria-current={active === 'rocks' ? 'page' : undefined}>
+                  Rocks
+                </Link>
+                <Link to="/projects/$nodeId/todos" params={{ nodeId }} className={`ven-tab${active === 'todos' ? ' is-active' : ''}`} aria-current={active === 'todos' ? 'page' : undefined}>
+                  To-dos
+                </Link>
+              </>
             )}
           </nav>
           <div className="ven-scroll">

@@ -55,3 +55,21 @@ a.ven-node-name:focus-visible { outline: 2px solid var(--app-primary); outline-o
   .ven-scroll { padding: 12px 16px 24px; }
   .ven-line { flex-wrap: wrap; }
 }
+
+/* Goals, rocks and tasks */
+.ven-sub { margin: 4px 0 0; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--app-fg-muted); }
+.ven-rock { padding: 10px 0; border-top: 1px solid var(--app-border); display: flex; flex-direction: column; gap: 6px; }
+.ven-rock:first-child { border-top: none; }
+.ven-rock-title { font-size: 14px; overflow-wrap: anywhere; }
+.ven-task-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ven-task-row .ven-actions { margin-left: auto; }
+.ven-status { width: auto; min-width: 110px; }
+.ven-tasks { display: flex; flex-direction: column; gap: 6px; padding-left: 14px; border-left: 2px solid var(--app-border); }
+.ven-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ven-task { display: flex; flex-direction: column; gap: 4px; }
+.ven-task.is-finished .ven-task-title { text-decoration: line-through; color: var(--app-fg-muted); }
+.ven-task-title { overflow-wrap: anywhere; }
+.ven-task-notes { margin-left: 24px; white-space: pre-wrap; }
+.ven-node.is-archived .ven-rock-title, .ven-rock.is-finished .ven-rock-title { color: var(--app-fg-muted); }
+.ven-wide { grid-column: 1 / -1; }
+.ven-task-form { margin-top: 4px; }

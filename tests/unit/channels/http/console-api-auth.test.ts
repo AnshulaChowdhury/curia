@@ -15,6 +15,7 @@ import { budgetRuleProposalRoutes } from '../../../../src/channels/http/routes/b
 import { budgetCommentRoutes } from '../../../../src/channels/http/routes/budget-comments.js';
 import { expenseReportRoutes } from '../../../../src/channels/http/routes/expense-reports.js';
 import { ventureRoutes } from '../../../../src/channels/http/routes/ventures.js';
+import { ventureTractionRoutes } from '../../../../src/channels/http/routes/ventures-traction.js';
 import type { Logger } from '../../../../src/logger.js';
 import type { SessionStore } from '../../../../src/channels/http/session-auth.js';
 
@@ -50,9 +51,10 @@ describe('console API authentication', () => {
     await app.register(budgetCommentRoutes, { ...shared, comments: {} as never });
     await app.register(expenseReportRoutes, { ...shared, expenses: {} as never, payments: {} as never, lists: {} as never, sender: {} as never });
     await app.register(ventureRoutes, { ...shared, nodes: {} as never, vision: {} as never });
+    await app.register(ventureTractionRoutes, { ...shared, traction: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(96);
+    expect(routes.length).toBeGreaterThanOrEqual(106);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

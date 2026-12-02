@@ -40,6 +40,8 @@ import { consoleRoutes } from './routes/console.js';
 import { knowledgeGraphRoutes } from './routes/kg.js';
 import { taskRoutes } from './routes/tasks.js';
 import { ventureRoutes } from './routes/ventures.js';
+import { ventureTractionRoutes } from './routes/ventures-traction.js';
+import { TractionStore } from '../../ventures/traction-store.js';
 import { NodeStore } from '../../ventures/node-store.js';
 import { VisionStore } from '../../ventures/vision-store.js';
 import { contactRoutes } from './routes/contacts.js';
@@ -725,6 +727,12 @@ export class HttpAdapter implements Channel {
       await this.app.register(ventureRoutes, {
         logger, nodes: new NodeStore(pool), vision: new VisionStore(pool), webAppBootstrapSecret, sessions,
       });
+      // Goals, rocks and their tasks make manual-only tasks through the task repository (ADR-087).
+      if (this.config.taskRepo) {
+        await this.app.register(ventureTractionRoutes, {
+          logger, traction: new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
+        });
+      }
       await this.app.register(contactRoutes, {
         ...consoleBase,
         contactService: this.config.contactService,
