@@ -12,7 +12,7 @@ const ID = '11111111-1111-4111-8111-111111111111';
 
 async function app(over: Record<string, unknown> = {}) {
   const meetings = {
-    list: vi.fn(async () => ({ open: null, recent: [] })), get: vi.fn(async () => ({ id: 'm' })), start: vi.fn(async () => ({ id: 'm' })),
+    list: vi.fn(async () => ({ open: [], recent: [] })), get: vi.fn(async () => ({ id: 'm' })), start: vi.fn(async () => ({ id: 'm' })),
     saveNotes: vi.fn(async () => ({ id: 'm' })), close: vi.fn(async () => ({ id: 'm', nodeId: 'n', rating: 8 })), discard: vi.fn(async () => undefined), ...over,
   };
   const a = Fastify();
@@ -35,18 +35,22 @@ describe('/api/ventures meetings', () => {
   it('lists, starts and reads meetings', async () => {
     const { a, meetings } = await app();
     const got = await a.inject({ method: 'GET', url: `/api/ventures/nodes/${ID}/meetings`, headers: auth });
-    expect([got.json(), got.headers['cache-control']]).toEqual([{ open: null, recent: [] }, 'no-store']);
+    expect([got.json(), got.headers['cache-control']]).toEqual([{ open: [], recent: [] }, 'no-store']);
     expect(meetings.list).toHaveBeenCalledWith(ID);
     const made = await a.inject({ method: 'POST', url: `/api/ventures/nodes/${ID}/meetings`, headers: auth });
     expect([made.statusCode, made.json()]).toEqual([201, { meeting: { id: 'm' } }]);
-    expect(meetings.start).toHaveBeenCalledWith(ID);
+    expect(meetings.start).toHaveBeenLastCalledWith(ID, undefined, undefined);
+    await a.inject({ method: 'POST', url: `/api/ventures/nodes/${ID}/meetings`, headers: auth, payload: { kind: 'quarterly', reviewQuarter: '2031-01-01', held_on: 'x' } });
+    expect(meetings.start).toHaveBeenLastCalledWith(ID, 'quarterly', '2031-01-01');
     expect((await a.inject({ method: 'GET', url: `/api/ventures/meetings/${ID}`, headers: auth })).json()).toEqual({ meeting: { id: 'm' } });
   });
 
   it('keeps notes, closes with a rating, and throws away an open meeting', async () => {
     const { a, meetings } = await app();
     await a.inject({ method: 'PATCH', url: `/api/ventures/meetings/${ID}`, headers: auth, payload: { notes: { checkin: 'hi' }, rating: 9, status: 'closed' } });
-    expect(meetings.saveNotes).toHaveBeenCalledWith(ID, { checkin: 'hi' });
+    expect(meetings.saveNotes).toHaveBeenCalledWith(ID, { checkin: 'hi' }, undefined);
+    await a.inject({ method: 'PATCH', url: `/api/ventures/meetings/${ID}`, headers: auth, payload: { health: { vision: 4 } } });
+    expect(meetings.saveNotes).toHaveBeenLastCalledWith(ID, undefined, { vision: 4 });
     const closed = await a.inject({ method: 'POST', url: `/api/ventures/meetings/${ID}/close`, headers: auth, payload: { rating: 8, snapshot: {} } });
     expect(closed.json()).toEqual({ meeting: { id: 'm', nodeId: 'n', rating: 8 } });
     expect(meetings.close).toHaveBeenCalledWith(ID, 8);

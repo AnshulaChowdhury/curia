@@ -52,3 +52,13 @@ export function shiftQuarter(start: string, quarters: number, fiscalStartMonth: 
   const index = d.year * 12 + (d.month - 1) + quarters * 3;
   return quarterOf(ymd(Math.floor(index / 12), (index % 12) + 1, 1), fiscalStartMonth);
 }
+
+/** The fiscal year that holds this date: from the first day of the month it starts in, to the last day of the month before. */
+export function fiscalYearOf(date: string, fiscalStartMonth: number): Quarter {
+  const d = parseDay(date);
+  if (!d) throw new RangeError(`not a date: ${date}`);
+  const startYear = d.month >= fiscalStartMonth ? d.year : d.year - 1;
+  const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
+  const endYear = fiscalStartMonth === 1 ? startYear : startYear + 1;
+  return { start: ymd(startYear, fiscalStartMonth, 1), end: lastDayOf(endYear, endMonth) };
+}

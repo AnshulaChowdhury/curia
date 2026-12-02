@@ -6,6 +6,7 @@
 //   PATCH /api/ventures/goals/:goalId                                    — any of those, and status
 //   POST  /api/ventures/nodes/:id/rocks                                  — {title, owner, quarterStart, dueOn?, goalId?, isCompanyRock?, doneDefinition?}
 //   PATCH /api/ventures/rocks/:rockId                                    — any of those but the quarter, and status
+//   POST  /api/ventures/rocks/:rockId/carry                              — carry a rock on into the next quarter: {rock, movedTasks}
 //   POST  /api/ventures/rocks/:rockId/tasks | /goals/:goalId/tasks | /nodes/:id/todos — {title, owner, dueOn?, description?}
 //   PATCH /api/ventures/tasks/:taskId                                    — {title?, description?, owner?, dueOn?, status?}
 //
@@ -20,7 +21,7 @@ import { isUuid } from '../../../util/uuid.js';
 
 export interface VentureTractionRouteOptions {
   logger: Logger;
-  traction: Pick<TractionStore, 'traction' | 'todos' | 'createGoal' | 'updateGoal' | 'createRock' | 'updateRock' | 'createTask' | 'updateTask'>;
+  traction: Pick<TractionStore, 'traction' | 'todos' | 'createGoal' | 'updateGoal' | 'createRock' | 'updateRock' | 'carryRock' | 'createTask' | 'updateTask'>;
   webAppBootstrapSecret: string | undefined;
   sessions: SessionStore;
 }
@@ -101,6 +102,15 @@ export async function ventureTractionRoutes(app: FastifyInstance, options: Ventu
     if (!owner(request, reply) || !needId(reply, request.params.rockId, 'rock')) return reply;
     try {
       return noStore(reply).send({ rock: await traction.updateRock(request.params.rockId, pick(request.body, ROCK)) });
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.post<{ Params: { rockId: string } }>('/api/ventures/rocks/:rockId/carry', RATE, async (request, reply) => {
+    if (!owner(request, reply) || !needId(reply, request.params.rockId, 'rock')) return reply;
+    try {
+      return noStore(reply).status(201).send(await traction.carryRock(request.params.rockId));
     } catch (err) {
       return fail(reply, err);
     }

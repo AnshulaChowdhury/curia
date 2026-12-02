@@ -123,6 +123,61 @@ describeIf('projects: goals, rocks, tasks and to-dos', () => {
     });
   });
 
+  describe('carrying a rock on', () => {
+    it('makes the same rock in the next quarter, moves its unfinished tasks across, and marks the old one not done', async () => {
+      const b = await biz('Carry');
+      const g = await goal(b.id);
+      const r = await rock(b.id, 'Hire', { goalId: g.id, isCompanyRock: true, doneDefinition: 'Offer accepted' });
+      const open = await traction.createTask({ rockId: r.id }, { title: 'Post the job', owner: 'owner' });
+      const doing = await traction.createTask({ rockId: r.id }, { title: 'Interview', owner: 'curia' });
+      const finished = await traction.createTask({ rockId: r.id }, { title: 'Write the brief', owner: 'owner' });
+      await traction.updateTask(doing.taskId, { status: 'in_progress' });
+      await traction.updateTask(finished.taskId, { status: 'done' });
+      const { rock: next, movedTasks } = await traction.carryRock(r.id);
+      expect(next).toMatchObject({ title: 'Hire', goalId: g.id, isCompanyRock: true, doneDefinition: 'Offer accepted', owner: 'owner', quarterStart: '2031-07-01', dueOn: '2031-09-30', status: 'on_track', carriedFromId: r.id });
+      expect(movedTasks).toBe(2);
+      const there = (await traction.traction(b.id, '2031-07-01')).tasks.map(t => t.title).sort();
+      expect(there).toEqual(['Interview', 'Post the job']);
+      const here = await traction.traction(b.id, Q);
+      expect(here.tasks.map(t => t.title)).toEqual(['Write the brief']);
+      expect(here.rocks[0]).toMatchObject({ id: r.id, status: 'not_done' });
+      expect(open.taskId).not.toBe(doing.taskId);
+    });
+
+    it('leaves a finished rock finished, drops a goal that was dropped, and follows the fiscal year', async () => {
+      const b = await biz('Carry');
+      const g = await goal(b.id);
+      const r = await rock(b.id, 'Ship', { goalId: g.id });
+      await traction.updateRock(r.id, { status: 'done' });
+      await traction.updateGoal(g.id, { status: 'dropped' });
+      const { rock: next } = await traction.carryRock(r.id);
+      expect(next.goalId).toBeNull();
+      expect((await traction.traction(b.id, Q)).rocks[0]!.status).toBe('done');
+      const f = await biz('Fiscal', { fiscalYearStartMonth: 11 });
+      const fr = await traction.createRock(f.id, { title: 'x', owner: 'owner', quarterStart: '2031-02-01' });
+      expect((await traction.carryRock(fr.id)).rock).toMatchObject({ quarterStart: '2031-05-01', dueOn: '2031-07-31' });
+    });
+
+    it('is refused a second time, for a dropped rock, an unknown one, a full next quarter, and an archived business', async () => {
+      const b = await biz('Carry');
+      const r = await rock(b.id);
+      await traction.carryRock(r.id);
+      await expect(traction.carryRock(r.id)).rejects.toMatchObject({ kind: 'conflict' });
+      const dropped = await rock(b.id, 'Dropped');
+      await traction.updateRock(dropped.id, { status: 'dropped' });
+      await expect(traction.carryRock(dropped.id)).rejects.toThrow('dropped rock is not carried on');
+      await expect(traction.carryRock('11111111-1111-4111-8111-111111111111')).rejects.toMatchObject({ kind: 'not_found' });
+      const full = await biz('Full');
+      const fr = await rock(full.id, 'One');
+      for (let i = 0; i < 40; i += 1) await traction.createRock(full.id, { title: `n${i}`, owner: 'owner', quarterStart: '2031-07-01' });
+      await expect(traction.carryRock(fr.id)).rejects.toMatchObject({ kind: 'conflict' });
+      const gone = await biz('Gone');
+      const gr = await rock(gone.id);
+      await nodes.archive(gone.id);
+      await expect(traction.carryRock(gr.id)).rejects.toThrow('Restore the business');
+    });
+  });
+
   describe('tasks under a rock or a goal', () => {
     it('are manual-only tasks tied to the business, for the owner or for Curia, and nothing wakes them', async () => {
       const b = await biz('Tasks');

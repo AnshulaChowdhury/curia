@@ -46,3 +46,16 @@ export function progressOf(tasks: PlanTask[]): { done: number; total: number } {
   const live = tasks.filter(t => t.status !== 'cancelled');
   return { done: live.filter(t => t.status === 'done').length, total: live.length };
 }
+
+/** The last day of a month, as `YYYY-MM-DD`. */
+function lastDay(year: number, month: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
+/** The fiscal year that holds a date: from the first day of the month it starts in to the last day of the month before. */
+export function fiscalYearOf(date: string, fiscalStartMonth: number): { start: string; end: string } {
+  const [y, m] = date.split('-').map(Number) as [number, number];
+  const startYear = m >= fiscalStartMonth ? y : y - 1;
+  const endMonth = fiscalStartMonth === 1 ? 12 : fiscalStartMonth - 1;
+  return { start: `${String(startYear).padStart(4, '0')}-${String(fiscalStartMonth).padStart(2, '0')}-01`, end: lastDay(fiscalStartMonth === 1 ? startYear : startYear + 1, endMonth) };
+}

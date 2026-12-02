@@ -1,9 +1,9 @@
 // ventures-meetings.ts — a business's weekly meeting (ADR-090). The owner's console only.
 //
-//   GET    /api/ventures/nodes/:id/meetings           — {open, recent}: the meeting in progress, and the last closed ones
-//   POST   /api/ventures/nodes/:id/meetings           — start this week's meeting
+//   GET    /api/ventures/nodes/:id/meetings           — {open, recent}: the meetings in progress, and the last closed ones
+//   POST   /api/ventures/nodes/:id/meetings           — {kind?: 'weekly' | 'quarterly' | 'annual', reviewQuarter?}: start one
 //   GET    /api/ventures/meetings/:mid                — one meeting, with its snapshot when closed
-//   PATCH  /api/ventures/meetings/:mid                — {notes: {checkin?, scorecard?, ...}}: keep notes for parts of an open meeting
+//   PATCH  /api/ventures/meetings/:mid                — {notes?: {checkin?, ...}, health?: {vision?: 1 to 5, ...}}: keep notes and ratings for an open meeting
 //   POST   /api/ventures/meetings/:mid/close          — {rating: 1 to 10}: close it, recording where the plan stood
 //   DELETE /api/ventures/meetings/:mid                — throw away an open meeting started by mistake
 //
@@ -52,10 +52,10 @@ export async function ventureMeetingRoutes(app: FastifyInstance, options: Ventur
     }
   });
 
-  app.post<{ Params: { id: string } }>('/api/ventures/nodes/:id/meetings', RATE, async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: Body }>('/api/ventures/nodes/:id/meetings', RATE, async (request, reply) => {
     if (!owner(request, reply) || !needId(reply, request.params.id, 'business')) return reply;
     try {
-      return noStore(reply).status(201).send({ meeting: await meetings.start(request.params.id) });
+      return noStore(reply).status(201).send({ meeting: await meetings.start(request.params.id, request.body?.['kind'], request.body?.['reviewQuarter']) });
     } catch (err) {
       return fail(reply, err);
     }
@@ -73,7 +73,7 @@ export async function ventureMeetingRoutes(app: FastifyInstance, options: Ventur
   app.patch<{ Params: { mid: string }; Body: Body }>('/api/ventures/meetings/:mid', RATE, async (request, reply) => {
     if (!owner(request, reply) || !needId(reply, request.params.mid, 'meeting')) return reply;
     try {
-      return noStore(reply).send({ meeting: await meetings.saveNotes(request.params.mid, request.body?.['notes']) });
+      return noStore(reply).send({ meeting: await meetings.saveNotes(request.params.mid, request.body?.['notes'], request.body?.['health']) });
     } catch (err) {
       return fail(reply, err);
     }

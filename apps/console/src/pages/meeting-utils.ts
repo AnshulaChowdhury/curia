@@ -1,6 +1,6 @@
 // Small pure helpers for the meeting page: how a closed meeting reads in the list, and the days of the last week. Kept apart
 // from the component so they can be tested on their own. Dates are plain `YYYY-MM-DD` text.
-import type { MeetingSnapshot } from './meeting-data.js';
+import { isPlanning, type MeetingSnapshot, type PlanningSnapshot } from './meeting-data.js';
 import type { PlanTask } from './traction-data.js';
 
 /** The date this many days from the given one. */
@@ -18,7 +18,8 @@ export function lastWeeksTodos(todos: PlanTask[], heldOn: string): { done: numbe
 }
 
 /** A closed meeting in a line: numbers off track, rocks on track, to-dos done, issues solved. */
-export function snapshotSummary(s: MeetingSnapshot): string {
+export function snapshotSummary(s: MeetingSnapshot | PlanningSnapshot): string {
+  if (isPlanning(s)) return planningSummary(s);
   const judged = s.scorecard.filter(r => r.onTrack !== null);
   const off = judged.filter(r => r.onTrack === false).length;
   const rocks = s.rocks.items;
@@ -29,5 +30,21 @@ export function snapshotSummary(s: MeetingSnapshot): string {
     s.todos.rate === null ? 'no to-dos due' : `${s.todos.rate}% of to-dos done`,
     `${s.issues.solved.length} issue${s.issues.solved.length === 1 ? '' : 's'} solved`,
   ];
+  return parts.join(', ');
+}
+
+/** A closed planning meeting in a line: rocks done, carried and set, the health ratings' average, issues solved. */
+export function planningSummary(s: PlanningSnapshot): string {
+  const done = s.rocks.filter(r => r.status === 'done').length;
+  const carried = s.rocks.filter(r => r.carried).length;
+  const ratings = Object.values(s.health);
+  const average = ratings.length === 0 ? null : Math.round((ratings.reduce((a, b) => a + b, 0) / ratings.length) * 10) / 10;
+  const parts = [
+    `${done} of ${s.rocks.length} rocks done`,
+    `${carried} carried on`,
+    `${s.nextRocks.length} set for the next quarter`,
+    average === null ? 'not rated' : `health ${average} of 5`,
+  ];
+  if (s.goals) parts.push(`${s.goals.reviewed.filter(g => g.status === 'done').length} of ${s.goals.reviewed.length} goals done`);
   return parts.join(', ');
 }
