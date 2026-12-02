@@ -31,7 +31,7 @@ const rock = (id: string, over: Partial<Rock> = {}): Rock => ({
   status: 'on_track', carriedFromId: null, position: 0, ...over,
 });
 const task = (id: string, over: Partial<PlanTask> = {}): PlanTask => ({
-  taskId: id, nodeId: 'n1', kind: 'rock_task', rockId: 'r1', goalId: null, title: id, description: '', owner: 'owner', status: 'open', dueOn: null,
+  taskId: id, nodeId: 'n1', kind: 'rock_task', rockId: 'r1', goalId: null, issueId: null, title: id, description: '', owner: 'owner', status: 'open', dueOn: null,
   createdAt: '2031-04-02T00:00:00Z', updatedAt: '2031-04-02T00:00:00Z', ...over,
 });
 const traction = (over: Partial<Traction> = {}): Traction => ({

@@ -73,3 +73,9 @@ a.ven-node-name:focus-visible { outline: 2px solid var(--app-primary); outline-o
 .ven-node.is-archived .ven-rock-title, .ven-rock.is-finished .ven-rock-title { color: var(--app-fg-muted); }
 .ven-wide { grid-column: 1 / -1; }
 .ven-task-form { margin-top: 4px; }
+
+/* Issues */
+.ven-rank { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 11px; font-size: 12px; font-weight: 600; background: var(--app-bg-sunken); color: var(--app-fg-muted); }
+.ven-working { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.ven-step { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 8px; min-width: 0; }
+.ven-step legend { padding: 0 6px; font-size: 12px; font-weight: 600; color: var(--app-fg-muted); }

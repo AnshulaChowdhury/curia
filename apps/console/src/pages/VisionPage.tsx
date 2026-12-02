@@ -2,10 +2,11 @@
 // history when the next one is adopted. The server decides what is stored; this page keeps the form and says what
 // happened. If somebody saved in between, the save is refused and the page says so rather than overwrite.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { ProjectsShell, ProjectsGate } from './ProjectsShell.js';
 import { VisionForm } from './VisionForm.js';
 import { ventureClient, VentureFailed, type VentureLoad, type VentureNode, type VisionVersion, type VisionView } from './venture-data.js';
+import { issuesClient, type Issue } from './issues-data.js';
 import { copyVision, dayLabel, emptyVision, pathNames, sameVision } from './venture-utils.js';
 import type { VisionContent } from './venture-data.js';
 
@@ -16,7 +17,7 @@ type Note = { kind: 'ok' | 'error'; text: string; stale?: boolean };
 
 const said = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong.');
 
-export function Vision({ nodeId, client = ventureClient }: { nodeId: string; client?: VisionClient }) {
+export function Vision({ nodeId, client = ventureClient, issues = issuesClient }: { nodeId: string; client?: VisionClient; issues?: Pick<typeof issuesClient, 'loadIssues'> }) {
   const [load, setLoad] = useState<VentureLoad<Loaded> | null>(null);
   const [form, setForm] = useState<VisionContent>(emptyVision());
   const [saved, setSaved] = useState<VisionContent>(emptyVision());
@@ -25,6 +26,8 @@ export function Vision({ nodeId, client = ventureClient }: { nodeId: string; cli
   const [note, setNote] = useState<Note | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [viewing, setViewing] = useState<VisionVersion | null>(null);
+  // The long-term issues are shown on the vision, as read-only: they are worked on the Issues tab. Quiet if they cannot be read.
+  const [longTerm, setLongTerm] = useState<Issue[]>([]);
   const asked = useRef(0);
 
   /** Read everything again and put the form on what the server holds, dropping any unsaved edits. */
@@ -42,6 +45,11 @@ export function Vision({ nodeId, client = ventureClient }: { nodeId: string; cli
     }
   }, [client, nodeId]);
   useEffect(() => { setViewing(null); setNote(null); void refresh(); }, [refresh]);
+  useEffect(() => {
+    let current = true;
+    void issues.loadIssues(nodeId).then(r => { if (current) setLongTerm(r.state === 'ok' ? r.data.issues.filter(i => i.status === 'open' && i.horizon === 'long_term') : []); });
+    return () => { current = false; };
+  }, [issues, nodeId]);
 
   const data = load?.state === 'ok' ? load.data : null;
   const node = data?.nodes.find(n => n.id === nodeId) ?? null;
@@ -149,6 +157,16 @@ export function Vision({ nodeId, client = ventureClient }: { nodeId: string; cli
           </section>
 
           <VisionForm value={form} onChange={setForm} disabled={disabled} />
+
+          <section className="dash-card" aria-labelledby="ven-longterm-h">
+            <div className="ven-head">
+              <h2 id="ven-longterm-h" className="dash-card-title">Long-term issues</h2>
+              <Link to="/projects/$nodeId/issues" params={{ nodeId }} className="bud-hint">Work on the issues list</Link>
+            </div>
+            {longTerm.length === 0 ? <p className="dash-card-quiet">None open. Issues for later are kept on the Issues tab.</p> : (
+              <ol className="ven-history">{longTerm.map(i => <li key={i.id}>{i.title}</li>)}</ol>
+            )}
+          </section>
 
           {data.vision.history.length > 0 && (
             <section className="dash-card" aria-labelledby="ven-history-h">
