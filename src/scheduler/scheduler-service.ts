@@ -7,6 +7,7 @@ import { createScheduleCreated } from '../bus/events.js';
 import type { TaskOriginator } from '../contacts/types.js';
 import { makeSystemOriginator } from '../contacts/principal.js';
 import { validateTaskErrorBudget } from '../tasks/task-error-budget.js';
+import { ManualOnlyTaskError } from '../db/manual-only.js';
 
 // -- Public types --
 
@@ -1336,6 +1337,9 @@ export class SchedulerService {
     const originatorJson = originator ? JSON.stringify(originator) : null;
     const args = [agentId, runAt, payload, createdBy, this.timezone, taskId, originatorJson];
 
+    // A task worked by hand is never woken, by the heartbeat, a plan, a continuation or anything else (ADR-086). Every
+    // wake goes through here, so both statements below leave such a task alone, in the same statement that would have
+    // written the wake: nothing can slip in between a check and a write. The database refuses it too, as a backstop.
     // Fix 3 (#1410): reuse the task's existing terminal wake row instead of inserting a fresh
     // row every cycle. Left unbounded this accreted thousands of completed rows for a single
     // looping task; reusing keeps one scheduled_jobs row per task so the table stays searchable.
@@ -1375,6 +1379,7 @@ export class SchedulerService {
           -- silently re-revives the now-pending row. With it, the loser's UPDATE matches 0 rows,
           -- falls through to the INSERT, and loses cleanly on the one-active-wake index (23505).
           AND status IN ('completed', 'failed', 'suspended', 'cancelled')
+          AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = $6 AND manual_only)
          RETURNING id
        ),
        _touch AS (
@@ -1393,7 +1398,8 @@ export class SchedulerService {
       `WITH j AS (
          INSERT INTO scheduled_jobs
            (agent_id, cron_expr, run_at, task_payload, status, next_run_at, created_by, timezone, task_id, originator)
-         VALUES ($1, NULL, $2, $3::jsonb, 'pending', $2, $4, $5, $6, $7::jsonb)
+         SELECT $1::text, NULL, $2::timestamptz, $3::jsonb, 'pending', $2::timestamptz, $4::text, $5::text, $6::uuid, $7::jsonb
+          WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE id = $6::uuid AND manual_only)
          RETURNING id
        ),
        _touch AS (
@@ -1402,6 +1408,8 @@ export class SchedulerService {
        SELECT id FROM j`,
       args,
     );
+    // Nothing written and nothing revived: the task is worked by hand.
+    if (rows.length === 0) throw new ManualOnlyTaskError(taskId);
     return { jobId: (rows[0] as { id: string }).id };
   }
 

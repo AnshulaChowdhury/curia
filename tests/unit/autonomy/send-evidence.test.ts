@@ -47,7 +47,7 @@ function taskRow(over: Partial<TaskRow>): TaskRow {
     id: 'task', agentId: 'coordinator', intentAnchor: '', status: 'open', progress: {}, errorBudget: {},
     conversationId: null, createdAt: '', updatedAt: '', title: 'A task', description: null, owner: 'coordinator',
     waitingOnContactId: null, waitingOnText: null, parentTaskId: null, blockedByTaskId: null, priority: 0,
-    dueAt: null, source: 'agent', sourceAgentId: null, createdBy: 'coordinator', tags: [], originator: null, ...over,
+    dueAt: null, source: 'agent', sourceAgentId: null, createdBy: 'coordinator', tags: [], manualOnly: false, originator: null, ...over,
   };
 }
 

@@ -40,6 +40,7 @@ function sampleChild(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'coordinator',
     createdBy: 'coordinator',
     tags: [],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };
@@ -109,6 +110,10 @@ describe('isPlanParentWakeEligible', () => {
     expect(isPlanParentWakeEligible(sampleParent({ status: 'failed' }))).toBe(false);
     expect(isPlanParentWakeEligible(sampleParent({ progress: {} }))).toBe(false);
   });
+
+  it('never wakes a task that is worked by hand, whatever its plan says (ADR-086)', () => {
+    expect(isPlanParentWakeEligible(sampleParent({ manualOnly: true }))).toBe(false);
+  });
 });
 
 describe('isChildDispatchable', () => {
@@ -121,6 +126,10 @@ describe('isChildDispatchable', () => {
   it('skips in_progress children and those with pending wakes', () => {
     expect(isChildDispatchable(sampleChild({ status: 'in_progress' }), blockers, false)).toBe(false);
     expect(isChildDispatchable(sampleChild(), blockers, true)).toBe(false);
+  });
+
+  it('never dispatches a child that is worked by hand (ADR-086)', () => {
+    expect(isChildDispatchable(sampleChild({ manualOnly: true }), blockers, false)).toBe(false);
   });
 
   it('waits until the blocker is resolved', () => {

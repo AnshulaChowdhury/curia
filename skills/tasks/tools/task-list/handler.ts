@@ -110,6 +110,8 @@ export class TaskListHandler implements ToolHandler {
           source_agent_id: row.sourceAgentId,
           blocked_by_task_id: row.blockedByTaskId,
           parent_task_id: row.parentTaskId,
+          // Worked by hand under a business plan: never woken, so do not start it unasked (ADR-086).
+          manual_only: row.manualOnly,
         };
       });
 
@@ -119,6 +121,9 @@ export class TaskListHandler implements ToolHandler {
           tasks,
           count: tasks.length,
           displayTimezone,
+          ...(tasks.some(t => t.manual_only)
+            ? { note: 'Tasks with manual_only true belong to a business plan. They are worked by hand and never woken: do not start one unless the principal asks you to.' }
+            : {}),
         },
       };
     } catch (err) {

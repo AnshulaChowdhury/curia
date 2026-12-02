@@ -30,6 +30,8 @@ interface Task {
   source: TaskSource;
   sourceAgentId: string | null;
   tags: string[];
+  /** Part of a business plan: worked by hand and never woken by Curia (ADR-086). */
+  manualOnly?: boolean;
   waitingOnContactId: string | null;
   waitingOnContactName: string | null;
   waitingOnText: string | null;
@@ -757,6 +759,9 @@ export default function TasksPage() {
                           >
                             <td>
                               <span className="cell-primary">{t.title || t.intentAnchor}</span>
+                              {t.manualOnly && (
+                                <span className="badge" style={{ marginLeft: 6 }} title="Part of a business plan: worked by hand, never woken by Curia">Project</span>
+                              )}
                               {t.tags.length > 0 && (
                                 <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--app-fg-muted)' }}>
                                   {t.tags.join(', ')}

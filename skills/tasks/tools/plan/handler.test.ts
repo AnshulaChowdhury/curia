@@ -49,6 +49,7 @@ function makeTaskRow(overrides: Partial<TaskRow> = {}): TaskRow {
     sourceAgentId: 'coordinator',
     createdBy: 'coordinator',
     tags: [],
+    manualOnly: false,
     originator: null,
     ...overrides,
   };
@@ -61,6 +62,21 @@ function planRepoExtras() {
 }
 
 describe('PlanHandler', () => {
+  it('refuses to plan a task that is worked by hand, and creates nothing (ADR-086)', async () => {
+    const createTask = vi.fn();
+    const taskRepo = { getTask: vi.fn(async () => makeTaskRow({ manualOnly: true })), createTask } as unknown as TaskRepo;
+
+    const result = await new PlanHandler().execute(makeCtx({
+      taskRepo,
+      agentRegistry: { has: () => true } as unknown as ToolContext['agentRegistry'],
+      input: { task_id: PARENT_ID, next: 'start', deliverable_step_id: null, steps: [{ id: 'a', title: 'Step A', target_agent_id: 'coordinator' }] },
+    }));
+
+    expect(result.success).toBe(false);
+    expect((result as { success: false; error: string }).error).toMatch(/worked by hand/i);
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
   it('materializes heterogeneous children with deps and human-wait steps', async () => {
     const created: TaskRow[] = [];
     const taskRepo = {

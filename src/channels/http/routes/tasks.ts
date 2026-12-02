@@ -55,6 +55,7 @@ export async function taskRoutes(
     source: string;
     source_agent_id: string | null;
     tags: string[];
+    manual_only: boolean;
     waiting_on_contact_id: string | null;
     waiting_on_text: string | null;
     parent_task_id: string | null;
@@ -74,7 +75,7 @@ export async function taskRoutes(
     id, agent_id, title, intent_anchor, description, status, owner, priority,
     due_at, source, source_agent_id, tags, waiting_on_contact_id, waiting_on_text,
     parent_task_id, blocked_by_task_id, progress, error_budget, conversation_id,
-    created_at, updated_at`;
+    created_at, updated_at, manual_only`;
 
   // Full enriched query for the GET list: joins contacts for display name and
   // uses a correlated subquery to surface the next pending scheduled wake-up.
@@ -84,7 +85,7 @@ export async function taskRoutes(
       t.owner, t.priority, t.due_at, t.source, t.source_agent_id, t.tags,
       t.waiting_on_contact_id, t.waiting_on_text, t.parent_task_id,
       t.blocked_by_task_id, t.progress, t.error_budget, t.conversation_id,
-      t.created_at, t.updated_at,
+      t.created_at, t.updated_at, t.manual_only,
       c.display_name AS waiting_on_contact_name,
       (SELECT COALESCE(sj.deferred_wake_at, sj.next_run_at) FROM scheduled_jobs sj
        WHERE sj.task_id = t.id
@@ -109,6 +110,8 @@ export async function taskRoutes(
       source: row.source,
       sourceAgentId: row.source_agent_id,
       tags: row.tags ?? [],
+      // A task under a business plan: worked by hand, never woken (ADR-086).
+      manualOnly: row.manual_only === true,
       waitingOnContactId: row.waiting_on_contact_id,
       waitingOnContactName: row.waiting_on_contact_name ?? null,
       waitingOnText: row.waiting_on_text,
@@ -500,7 +503,7 @@ export async function taskRoutes(
           t.owner, t.priority, t.due_at, t.source, t.source_agent_id, t.tags,
           t.waiting_on_contact_id, t.waiting_on_text, t.parent_task_id,
           t.blocked_by_task_id, t.progress, t.error_budget, t.conversation_id,
-          t.created_at, t.updated_at,
+          t.created_at, t.updated_at, t.manual_only,
           c.display_name AS waiting_on_contact_name,
           (SELECT COALESCE(sj.deferred_wake_at, sj.next_run_at) FROM scheduled_jobs sj
            WHERE sj.task_id = t.id

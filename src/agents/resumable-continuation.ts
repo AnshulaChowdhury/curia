@@ -70,12 +70,15 @@ export function resolveContinuationAgent(
 
 /** Whether a planned parent is eligible for a frontier-advancement wake (#1238). */
 export function isPlanParentWakeEligible(task: TaskRow): boolean {
+  // A task worked by hand is never woken (ADR-086).
+  if (task.manualOnly) return false;
   if (TERMINAL_TASK_STATUSES.has(task.status)) return false;
   return readPlanBlock(task.progress) !== null;
 }
 
 /** Whether a task row is eligible for a resumable continuation wake. */
 export function isContinuationEligible(task: TaskRow): boolean {
+  if (task.manualOnly) return false;
   const bound = {
     taskId: task.id,
     errorBudget: task.errorBudget,

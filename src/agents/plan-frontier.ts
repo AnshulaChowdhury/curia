@@ -51,10 +51,12 @@ export { isPlanParentWakeEligible };
 
 /** True when a child row is unblocked and ready for a frontier dispatch wake. */
 export function isChildDispatchable(
-  child: Pick<TaskRow, 'status' | 'blockedByTaskId'>,
+  child: Pick<TaskRow, 'status' | 'blockedByTaskId'> & { manualOnly?: boolean },
   blockerStatusById: ReadonlyMap<string, string>,
   hasPendingWake: boolean,
 ): boolean {
+  // A task worked by hand is never dispatched, whatever plan names it (ADR-086).
+  if (child.manualOnly) return false;
   if (!DISPATCHABLE_CHILD_STATUSES.has(child.status)) return false;
   if (hasPendingWake) return false;
   if (!child.blockedByTaskId) return true;
@@ -122,7 +124,7 @@ async function loadTasksByIds(pool: Pool, taskIds: readonly string[]): Promise<M
     `SELECT id, agent_id, intent_anchor, title, description, status, progress, error_budget,
             conversation_id, created_at, updated_at, owner, waiting_on_contact_id,
             waiting_on_text, parent_task_id, blocked_by_task_id, priority, due_at,
-            source, source_agent_id, created_by, tags, originator
+            source, source_agent_id, created_by, tags, manual_only, originator
        FROM tasks
       WHERE id = ANY($1::uuid[])`,
     [taskIds],

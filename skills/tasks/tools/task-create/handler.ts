@@ -233,6 +233,9 @@ export class TaskCreateHandler implements ToolHandler {
       if (parentRef.id && !parent) {
         return { success: false, error: taskNotFoundError('parent_task_id', parentRef.id) };
       }
+      if (parent?.manualOnly) {
+        return { success: false, error: 'That task belongs to a business plan and is worked by hand, so it cannot have subtasks.' };
+      }
       if (blockedRef.id && !blocker) {
         return { success: false, error: taskNotFoundError('blocked_by_task_id', blockedRef.id) };
       }

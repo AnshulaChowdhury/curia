@@ -14,6 +14,7 @@ import {
 } from '../bus/events.js';
 import type { DbTaskRow, TaskRow } from './queries/tasks.js';
 import { mapTaskRow } from './queries/tasks.js';
+import { ManualOnlyTaskError } from './manual-only.js';
 import type { TaskOriginator } from '../contacts/types.js';
 import { capOriginatorToParent } from '../contacts/principal.js';
 import {
@@ -49,7 +50,7 @@ const TASK_COLUMNS = `
   id, agent_id, intent_anchor, title, description, status, progress, error_budget,
   conversation_id, created_at, updated_at, owner, waiting_on_contact_id,
   waiting_on_text, parent_task_id, blocked_by_task_id, priority, due_at,
-  source, source_agent_id, created_by, tags, originator
+  source, source_agent_id, created_by, tags, manual_only, originator
 `;
 
 // -- Public types --
@@ -105,6 +106,23 @@ export interface CreateTaskParams {
   /** Structured escalation payload (#1267), stored at progress.escalation for audit and a
    *  future interactive surface. Set by the circuit-breaker / delegation escalation paths. */
   escalation?: TaskEscalation;
+}
+
+/** A task worked by hand under a business plan (ADR-086). See TaskRepo.createManualTask. */
+export interface CreateManualTaskParams {
+  /** The agent id recorded on the row; the row is never woken, so this only names who made it. */
+  agentId: string;
+  title: string;
+  description?: string;
+  /** The owner's own, or Curia's share: neither is ever started automatically. */
+  owner: 'ceo' | 'curia';
+  priority?: number;
+  dueAt?: Date;
+  tags?: string[];
+  intentAnchor?: string;
+  createdBy?: string;
+  originator?: TaskOriginator | null;
+  progressNote?: string;
 }
 
 /**
@@ -274,6 +292,8 @@ export class TaskRepo {
       const parent = parentTask && parentTask.id === parentTaskId
         ? parentTask
         : await this.getTask(parentTaskId);
+      // Nothing goes under a task that is worked by hand (ADR-086).
+      if (parent?.manualOnly) throw new ManualOnlyTaskError(parentTaskId, 'That task is worked by hand and cannot have subtasks.');
       resolvedOriginator = capOriginatorToParent(resolvedOriginator, parent?.originator ?? null);
     }
     const originatorJson = resolvedOriginator ? JSON.stringify(resolvedOriginator) : null;
@@ -382,6 +402,42 @@ export class TaskRepo {
   }
 
   /**
+   * Insert a task that is worked by hand (ADR-086): one under a business plan, such as a rock's task or a to-do.
+   * Unlike createTask it takes no parent, no blocker and no wake, and the row is marked manual-only, so the heartbeat,
+   * a plan, a continuation and every scheduled wake leave it alone. It is the owner's work (`source` is always 'ceo'),
+   * assigned to the owner or to Curia: Curia's share waits until the owner asks for it in a chat.
+   */
+  async createManualTask(params: CreateManualTaskParams): Promise<TaskRow> {
+    const {
+      agentId, title, description, owner, priority = 50, dueAt, tags = [], intentAnchor, createdBy, originator, progressNote,
+    } = params;
+    const { rows } = await this.pool.query(
+      `INSERT INTO tasks (
+         agent_id, title, intent_anchor, description, status, progress, error_budget, owner,
+         priority, due_at, tags, source, created_by, originator, manual_only
+       )
+       VALUES ($1, $2, $3, $4, 'open', $5::jsonb, '{}'::jsonb, $6, $7, $8, $9, 'ceo', $10, $11::jsonb, true)
+       RETURNING ${TASK_COLUMNS}`,
+      [
+        agentId, title, intentAnchor ?? title, description ?? null,
+        JSON.stringify(buildInitialTaskProgress(progressNote === undefined ? {} : { progressNote })),
+        owner, priority, dueAt ?? null, tags, createdBy ?? agentId, originator ? JSON.stringify(originator) : null,
+      ],
+    );
+    const task = mapTaskRow(rows[0] as DbTaskRow | undefined
+      ?? (() => { throw new Error('task-repo: createManualTask INSERT returned no row'); })());
+    try {
+      await this.bus.publish('execution', createTaskCreated({
+        taskId: task.id, title: task.title, owner: task.owner, source: task.source, sourceAgentId: task.sourceAgentId, agentId: task.agentId,
+      }));
+    } catch (busErr) {
+      this.logger.error({ busErr, taskId: task.id }, 'task-repo: bus publish failed after createManualTask');
+    }
+    this.logger.info({ taskId: task.id, title: task.title }, 'task-repo: created manual-only task');
+    return task;
+  }
+
+  /**
    * Fetch a single task by ID. Returns null if not found.
    */
   async getTask(taskId: string): Promise<TaskRow | null> {
@@ -479,7 +535,7 @@ export class TaskRepo {
         t.id, t.agent_id, t.intent_anchor, t.title, t.description, t.status, t.progress,
         t.error_budget, t.conversation_id, t.created_at, t.updated_at, t.owner,
         t.waiting_on_contact_id, t.waiting_on_text, t.parent_task_id, t.blocked_by_task_id,
-        t.priority, t.due_at, t.source, t.source_agent_id, t.created_by, t.tags, t.originator,
+        t.priority, t.due_at, t.source, t.source_agent_id, t.created_by, t.tags, t.manual_only, t.originator,
         (
           SELECT COALESCE(sj.deferred_wake_at, sj.run_at)
             FROM scheduled_jobs sj
@@ -581,6 +637,9 @@ export class TaskRepo {
   ): Promise<TaskRow | null> {
     const current = await this.getTask(taskId);
     if (!current) return null;
+
+    // A task worked by hand is never scheduled (ADR-086); the database refuses it too, as a backstop.
+    if (current.manualOnly && updates.wakeAt !== undefined) throw new ManualOnlyTaskError(taskId);
 
     // Enforce terminal-state guard.
     if (updates.status && updates.status !== current.status) {
@@ -1047,6 +1106,8 @@ export class TaskRepo {
          )
            AND status = 'cancelled'
            AND EXISTS (SELECT 1 FROM reopened_task)
+           -- A task worked by hand has no wake to bring back (ADR-086).
+           AND NOT $3::boolean
         RETURNING id
       )
       SELECT * FROM reopened_task
@@ -1054,7 +1115,7 @@ export class TaskRepo {
 
     const { rows } = await this.pool.query(
       cteSql,
-      [JSON.stringify([noteEntry]), taskId],
+      [JSON.stringify([noteEntry]), taskId, current.manualOnly],
     );
     const row = rows[0] as DbTaskRow | undefined;
     if (!row) return null;
