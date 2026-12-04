@@ -1,0 +1,23 @@
+# Split budget transactions across categories — plan
+
+Approved 2026-12-04. Decision record: [ADR-093](../adr/093-a-split-transaction-carries-its-categories-in-parts.md).
+
+## Owner's decisions
+
+- Company expense reports pick up the parts in company-expense categories: yes.
+- The budget specialist reads splits and proposes them for the owner's "yes": yes.
+- Splits made automatically by rules: not now.
+- Parts of the opposite sign to the transaction: not allowed.
+
+## Pull requests
+
+1. **Data and totals** — migration 157 (`budget_transaction_splits`, the `split` flag, `budget_allocations`), store
+   `split` / `unsplit`, `PUT` / `DELETE /api/budget/transactions/:id/split`, every total by category on the view,
+   transfers keep and restore parts.
+2. **Screen** — a Split action on transaction rows (Categorise, Reconcile): one row per part (category, amount or %),
+   "left to assign", Unsplit; split rows show their parts. Percent is converted to cents in the browser; the last part
+   takes the rounding.
+3. **Company expenses** — one report line per part in a company-expense category; `expense_report_lines` keyed by
+   transaction and part instead of transaction alone. Submitted reports unchanged.
+4. **Assistant** — `budget-transactions` and `budget-summary` show parts; the specialist proposes a split on a card the
+   owner applies, as for other budget proposals (ADR-067).

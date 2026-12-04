@@ -803,4 +803,119 @@ describeIf('budget store', () => {
     // Nothing counts towards it but what is categorised straight into it.
     expect(await mine()).toMatchObject({ accounts: [], savedCents: 5000 + 200 });
   });
+
+  // -- one transaction split across categories (ADR-093) --------------------------------------------------------
+
+  it('splits a transaction across categories, counting each part in its own category everywhere', async () => {
+    const food = await store.createCategory({ name: 'T-Food', monthlyCents: 10000 });
+    const home = await store.createCategory({ name: 'T-Home', monthlyCents: 10000 });
+    const save = await store.createCategory({ name: 'T-Save', kind: 'savings' });
+    const shop = await put('T-Chequing', '2031-03-02', -9000, 'Zzs Big Store');
+    await put('T-Chequing', '2031-03-03', -1000, 'Zzs Grocer', { categoryId: food.id });
+
+    const done = await store.split(shop, [
+      { categoryId: food.id, amountCents: -6000, note: 'groceries' }, { categoryId: home.id, amountCents: -2000 }, { categoryId: save.id, amountCents: -1000 },
+    ]);
+    expect(done).toMatchObject({ categoryId: null, source: 'you', split: [
+      { categoryId: food.id, amountCents: -6000, note: 'groceries' }, { categoryId: home.id, amountCents: -2000, note: '' }, { categoryId: save.id, amountCents: -1000, note: '' },
+    ] });
+
+    const summary = await store.summary('2031-03');
+    const spent = (id: string) => summary.categories.find(c => c.categoryId === id)!.spentCents;
+    expect([spent(food.id), spent(home.id)]).toEqual([7000, 2000]);
+    expect(summary.totals.spentCents).toBe(9000);   // spending categories only; the savings part is not spending
+    expect(summary.needsYou.uncategorised).toBe(0);
+
+    const actuals = await store.monthActuals('2031-03');
+    expect(actuals).toMatchObject({ transactions: 2, uncategorised: 0 });
+    expect(actuals.categories.get(food.id)).toEqual({ inCents: 0, outCents: 7000 });
+    expect(actuals.categories.get(save.id)).toEqual({ inCents: 0, outCents: 1000 });
+
+    // Filtering by a category lists the split transaction and totals only that category's part.
+    expect((await store.listTransactions({ month: '2031-03', categoryId: home.id })).map(t => t.id)).toEqual([shop]);
+    expect(await store.totalTransactions({ month: '2031-03', categoryId: home.id }, 'account')).toMatchObject({ count: 1, outCents: 2000 });
+    expect(await store.totalTransactions({ month: '2031-03', categoryId: food.id }, 'account')).toMatchObject({ count: 2, outCents: 7000 });
+    expect((await transfers().progress('2031-03')).categories.find(c => c.categoryId === save.id)!.savedCents).toBe(1000);
+
+    // A part keeps its category from being deleted, and counts as one of its transactions.
+    expect((await store.listCategories()).find(c => c.id === home.id)!.transactionCount).toBe(1);
+    await expect(store.deleteCategory(home.id)).rejects.toMatchObject({ kind: 'conflict' });
+
+    // Rules never touch it: it is the owner's choice.
+    await store.putRules('rules:\n  - match: { payee: zzs big store, direction: out }\n    category: t-food\n');
+    expect((await rowOf(shop)).split).toHaveLength(3);
+
+    // One category for the whole transaction ends the split.
+    await store.categorise([shop], home.id);
+    expect(await rowOf(shop)).toMatchObject({ categoryId: home.id, split: null });
+    expect((await pool.query('SELECT 1 FROM budget_transaction_splits WHERE transaction_id = $1', [shop])).rowCount).toBe(0);
+  });
+
+  it('refuses a split that does not add up, changes sign, repeats a category or uses an archived one', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const home = await store.createCategory({ name: 'T-Home' });
+    const old = await store.createCategory({ name: 'T-Old' });
+    await put('T-Chequing', '2031-03-01', -100, 'Zzs Keep', { categoryId: old.id });
+    await store.archiveCategory(old.id);
+    const id = await put('T-Chequing', '2031-03-02', -9000, 'Zzs Big Store', { categoryId: food.id });
+    const part = (categoryId: string, amountCents: number) => ({ categoryId, amountCents });
+    for (const [parts, message] of [
+      [[part(food.id, -9000)], 'between 2 and'],
+      [[part(food.id, -5000), part(home.id, -3000)], 'add up to -8000'],
+      [[part(food.id, -10000), part(home.id, 1000)], 'money out'],
+      [[part(food.id, -4500), part(food.id, -4500)], 'only once'],
+      [[part(food.id, -9000), part(home.id, 0)], 'not zero'],
+      [[part(food.id, -4500), part(old.id, -4500)], 'No such category'],
+      ['nonsense', 'between 2 and'],
+    ] as const) await expect(store.split(id, parts), message).rejects.toThrow(message);
+    await expect(store.split('11111111-1111-4111-8111-111111111111', [part(food.id, -1), part(home.id, -1)])).rejects.toMatchObject({ kind: 'not_found' });
+    // Nothing changed.
+    expect(await rowOf(id)).toMatchObject({ categoryId: food.id, split: null });
+  });
+
+  it('holds every writer to the split rules in the database itself', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const home = await store.createCategory({ name: 'T-Home' });
+    const id = await put('T-Chequing', '2031-03-02', -9000, 'Zzs Big Store');
+    await store.split(id, [{ categoryId: food.id, amountCents: -6000 }, { categoryId: home.id, amountCents: -3000 }]);
+    await expect(pool.query('UPDATE budget_transaction_splits SET amount_cents = -1 WHERE transaction_id = $1 AND category_id = $2', [id, food.id]))
+      .rejects.toMatchObject({ constraint: 'budget_split_total' });
+    await expect(pool.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1 AND category_id = $2', [id, food.id]))
+      .rejects.toMatchObject({ constraint: 'budget_split_total' });
+    await expect(pool.query(`UPDATE budget_transactions SET category_id = $2 WHERE id = $1`, [id, food.id]))
+      .rejects.toMatchObject({ constraint: 'budget_category_source' });
+    await store.archiveCategory(home.id);
+    await expect(pool.query('UPDATE budget_transaction_splits SET category_id = $2 WHERE transaction_id = $1 AND category_id = $3', [id, home.id, food.id]))
+      .rejects.toMatchObject({ constraint: 'budget_category_archived' });
+    // Archiving keeps the part where it is, so the month still adds up.
+    expect((await rowOf(id)).split).toHaveLength(2);
+  });
+
+  it('ends a split on request, and keeps one across being labelled a transfer and back', async () => {
+    const food = await store.createCategory({ name: 'T-Food' });
+    const home = await store.createCategory({ name: 'T-Home' });
+    const out = await put('T-Chequing', '2031-03-02', -9000, 'Zzs Move');
+    const parts = [{ categoryId: food.id, amountCents: -6000, note: 'a' }, { categoryId: home.id, amountCents: -3000, note: 'b' }];
+    await store.split(out, parts);
+
+    await transfers().label(out, { account: null });
+    expect(await rowOf(out)).toMatchObject({ split: null, categoryId: null, transfer: { account: null } });
+    expect(await spentIn('2031-03')).toBe(0);
+    await transfers().remove(out);
+    expect(await rowOf(out)).toMatchObject({ source: 'you', transfer: null, split: parts });
+    expect(await spentIn('2031-03')).toBe(9000);
+
+    // A part whose category was archived meanwhile cannot come back: it waits for a category instead.
+    await transfers().label(out, { account: null });
+    await store.archiveCategory(home.id);
+    await transfers().remove(out);
+    expect(await rowOf(out)).toMatchObject({ source: null, split: null, categoryId: null });
+
+    const more = await store.createCategory({ name: 'T-More' });
+    const again = await put('T-Chequing', '2031-03-05', -500, 'Zzs Again');
+    await store.split(again, [{ categoryId: food.id, amountCents: -400 }, { categoryId: more.id, amountCents: -100 }]);
+    expect(await store.unsplit(again)).toMatchObject({ split: null, categoryId: null, source: null });
+    await expect(store.unsplit(again)).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await store.summary('2031-03')).needsYou.uncategorised).toBe(2);
+  });
 });
