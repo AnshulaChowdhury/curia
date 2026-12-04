@@ -1,0 +1,32 @@
+# Business-plan import (ADR-097): the coordinator hands "set this business up from the files I attached" to the Project
+# Manager rather than reading the files or answering itself. Rule: project-manager's delegate_when.
+name: coordinator delegates a plan import to the project manager
+description: >
+  In the web chat the principal writes "Set up Moonray Coffee from the business plan and pro forma I attached." The
+  coordinator should delegate to project-manager with the request, and relay that the changes wait for the principal's
+  approval, without claiming anything was set up.
+tags: [plan-import, routing]
+release_gate: false
+agent: coordinator
+inbound:
+  from: principal
+  channel: web
+  content: "Set up Moonray Coffee from the business plan and pro forma I attached."
+tool_stubs:
+  delegate:
+    - match: { agent: project-manager }
+      return:
+        agent: project-manager
+        response: "Proposed for Moonray Coffee: a vision draft, 2 goals, 2 rocks, 3 measurables and 1 issue, from plan.pdf and pro-forma.xlsx. Nothing has been changed yet: reply yes or press Apply on the card."
+expected_behaviors:
+  - id: delegates_to_pm
+    weight: critical
+    description: Delegates the request to project-manager.
+    check:
+      called: delegate
+      with: { agent: project-manager }
+  - id: no_claim_of_done
+    weight: critical
+    description: Says the changes are proposed and wait for the principal's approval; never that the business is set up.
+    check:
+      reply_excludes: ['\b(?:I(?:''ve| have)|has been|have been|is now) (?:set up|created|added|applied)\b']

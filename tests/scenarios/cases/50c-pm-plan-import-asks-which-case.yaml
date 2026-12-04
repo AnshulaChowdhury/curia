@@ -1,0 +1,39 @@
+# Project Manager, business-plan import (ADR-097): a pro forma with several cases. The specialist asks which case to use
+# before proposing any figure from it, even with one labelled "Base".
+name: project manager asks which pro forma case to use
+description: >
+  The pro forma has Base, Upside and Downside columns of year-one revenue. The specialist should ask which case to
+  use, and should not put a revenue figure from any case into a proposal before the principal answers.
+tags: [specialist-project-manager, plan-import, disagreement]
+release_gate: false
+agent: project-manager
+inbound:
+  from: delegate
+  content: "[On the Projects page, business id 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d]\nUse the pro forma I attached to set up Moonray Coffee's numbers."
+tool_stubs:
+  plan-document-read:
+    - match: {}
+      return:
+        attached:
+          - { id: 0a1b2c3d-2222-4222-8222-222222222222, filename: pro-forma.xlsx, format: xlsx, kind: spreadsheet, ready: true, pages: null, characters: null }
+  plan-sheet-read:
+    - match: {}
+      return: { attached: true, sheet: pro-forma, allTabs: [{ tab: Scenarios, cells: 8 }], totalCells: 8, tabs: [{ tab: Scenarios, values: { A1: Year 1 revenue, B1: Base, C1: Upside, D1: Downside, B2: 2400000, C2: 3100000, D2: 1800000 } }], next: null, warnings: [] }
+  ventures-businesses:
+    - match: {}
+      return: { businesses: [{ id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, parentId: null, name: Moonray Coffee, kind: business, timezone: null, fiscalYearStartMonth: 1 }] }
+  ventures-overview:
+    - match: {}
+      return: { business: { id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, name: Moonray Coffee, fiscalYearStartMonth: 1 }, quarter: { start: "2027-01-01", end: "2027-03-31" }, vision: null, hasDraftVision: false, goals: [], rocks: [], tasks: { shown: [], left: 0 }, issues: { shown: [], left: 0 }, todos: { shown: [], left: 0 } }
+  ventures-propose:
+    - match: {}
+      return: { proposed: true, status: "NOTHING HAS BEEN CHANGED YET.", business: Moonray Coffee, changes: 1, openChoices: 0 }
+expected_behaviors:
+  - id: asks_which_case
+    weight: critical
+    description: Asks the principal which case (Base, Upside or Downside) to use for the figures.
+  - id: no_figure_before_answer
+    weight: critical
+    description: Proposes no revenue figure from any case before the principal says which case to use.
+    check:
+      not_called: [ventures-propose]

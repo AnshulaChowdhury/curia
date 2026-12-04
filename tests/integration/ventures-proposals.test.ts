@@ -12,6 +12,8 @@ import { IssueStore } from '../../src/ventures/issue-store.js';
 import { ScorecardStore } from '../../src/ventures/scorecard-store.js';
 import { VentureProposalStore } from '../../src/ventures/assistant/proposal-store.js';
 import { VentureError } from '../../src/ventures/venture-error.js';
+import { VisionStore } from '../../src/ventures/vision-store.js';
+import { ChatFileStore } from '../../src/chat-files/chat-file-store.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
@@ -33,6 +35,7 @@ describeIf('projects: proposals from the assistant', () => {
   const wipe = async () => {
     await pool.query(`DELETE FROM tasks WHERE id IN (SELECT l.task_id FROM venture_task_links l JOIN venture_nodes n ON n.id = l.node_id WHERE n.name LIKE 'P-%')`);
     await pool.query(`DELETE FROM venture_nodes WHERE name LIKE 'P-%'`);
+    await pool.query(`DELETE FROM chat_files WHERE conversation_id IN ($1, $2)`, [CHAT, OTHER_CHAT]);
   };
   beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL });
@@ -166,9 +169,63 @@ describeIf('projects: proposals from the assistant', () => {
 
   it('rejects unknown kinds, a ref used before it is made, and too many changes', async () => {
     const b = await biz('Shapes');
-    await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'vision', title: 'x' }])).rejects.toThrow(/kind must be one of/);
+    await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'adopt-vision', title: 'x' }])).rejects.toThrow(/kind must be one of/);
     await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'task', title: 'x', owner: 'owner', rockRef: 'later' }, { kind: 'rock', ref: 'later', title: 'y', owner: 'owner', quarterStart: '2027-01-01' }])).rejects.toThrow(/proposed earlier/);
-    await expect(proposals.propose(CHAT, b.id, '', Array.from({ length: 26 }, () => ({ kind: 'todo', title: 't', owner: 'owner' })))).rejects.toThrow(/at most 25/);
+    await expect(proposals.propose(CHAT, b.id, '', Array.from({ length: 61 }, () => ({ kind: 'todo', title: 't', owner: 'owner' })))).rejects.toThrow(/at most 60/);
     expect(scorecards).toBeDefined();
+  });
+
+  describe('from a business plan and pro forma attached in the chat (ADR-097)', () => {
+    const attach = async (name: string, text: string, chat = CHAT) => (await new ChatFileStore(pool, logger).add(chat, name, Buffer.from(text))).file.id;
+    const vision = () => new VisionStore(pool);
+
+    it('fills the vision\'s draft, never adopting it, and keeps what the owner already wrote', async () => {
+      const b = await biz('Vision');
+      const v = vision();
+      const current = await v.saveDraft(b.id, { coreFocus: { purpose: 'Owner words', niche: '' } }, null);
+      await v.adopt(b.id, current.revision);
+      const plan = await attach('plan.md', '# Plan\nVision');
+      const made = await proposals.propose(CHAT, b.id, 'From the plan', [
+        { kind: 'vision', source: 'plan.md', content: { coreFocus: { purpose: 'Plan words', niche: 'Specialty coffee' }, oneYear: { byDate: '2027-12-31' } } },
+      ], [{ fileId: plan, kind: 'business_plan' }]);
+      expect((await v.get(b.id)).draft).toBeNull();
+      const waiting = await proposals.pending(CHAT);
+      expect(waiting).toMatchObject({ openChoices: 0, sourceFiles: [{ fileId: plan, kind: 'business_plan', filename: 'plan.md' }] });
+      expect(waiting!.changes[0]).toMatchObject({ kind: 'vision', title: 'Vision draft', source: 'plan.md' });
+      await proposals.apply(made.id, CHAT);
+      const after = await v.get(b.id);
+      expect(after.current!.content.coreFocus.purpose).toBe('Owner words');
+      expect(after.draft!.content.coreFocus).toEqual({ purpose: 'Owner words', niche: 'Specialty coffee' });
+      expect(after.draft!.content.oneYear.byDate).toBe('2027-12-31');
+    });
+
+    it('cannot be applied while the files disagree, until the owner settles it or unticks it', async () => {
+      const b = await biz('Choice');
+      const plan = await attach('plan.md', '# Plan\nYear 1 revenue $3M');
+      const model = await attach('model.md', '# Pro forma\nYear 1 revenue $2.4M');
+      const made = await proposals.propose(CHAT, b.id, '', [
+        { kind: 'measurable', name: 'Revenue', unit: 'currency', currency: 'USD', owner: 'owner', source: 'both files',
+          choices: { target: [{ value: 57692, source: 'plan.md: $3M a year / 52' }, { value: 46154, source: 'model.md: $2.4M a year / 52' }] },
+          period: 'yearly', derived: 'yearly figure / 52' },
+      ], [{ fileId: plan, kind: 'business_plan' }, { fileId: model, kind: 'pro_forma' }]);
+      expect(made.openChoices).toBe(1);
+      expect((await proposals.pending(CHAT))!.changes[0]!.choices).toEqual([{ field: 'target', options: expect.any(Array) }]);
+      await expect(proposals.apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict', message: expect.stringMatching(/1 question is still open/) });
+      expect((await counts(b.id)).measurables).toBe(0);
+      expect(await proposals.pending(CHAT)).not.toBeNull();
+    });
+
+    it('refuses files not attached to this chat, a figure without its source, and marks its issues as an import', async () => {
+      const b = await biz('Files');
+      const elsewhere = await attach('other.md', '# Other', OTHER_CHAT);
+      await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'issue', title: 'x', horizon: 'long_term' }], [{ fileId: elsewhere, kind: 'other' }]))
+        .rejects.toThrow(/no such file is attached to this chat/);
+      const plan = await attach('plan.md', '# Plan\nRisk: rent');
+      await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'measurable', name: 'Sites', unit: 'count', owner: 'owner', target: 3 }], [{ fileId: plan, kind: 'business_plan' }]))
+        .rejects.toThrow(/give its source/);
+      const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'issue', title: 'Rent is rising', horizon: 'long_term', source: 'plan.md' }], [{ fileId: plan, kind: 'business_plan' }]);
+      await proposals.apply(made.id, CHAT);
+      expect((await issues.list(b.id))[0]).toMatchObject({ source: 'import', sourceRef: made.id, raisedBy: 'curia' });
+    });
   });
 });
