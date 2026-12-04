@@ -16,6 +16,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 ### Added
 
 - **Business plan import plan** — design for setting up a business from an attached plan and pro forma.
+- **Projects assistant panel** — chat with the assistant beside every Projects page, open or hidden as you left it.
 - **Split transactions** — divide one budget transaction across categories; every total counts each part. (ADR-093)
 - **Split company expenses** — each company-expense part of a split transaction gets its own report line. (ADR-094)
 - **Assistant split proposals** — the budget assistant reads splits and proposes them for your “yes”. (ADR-095)
@@ -35,6 +36,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Changed
 
+- **Assistant side panel** — budget and Projects pages now share one panel component.
 - **Budget categories** — moved to their own tab; editing now opens under the category.
 - **Categories search** — filter the Categories tab by name or type.
 - **Net worth projection** — adds opening balances, starting this month from today’s net worth. (ADR-084)

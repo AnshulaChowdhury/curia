@@ -81,7 +81,7 @@ describe('BudgetsAssistant', () => {
     expect(cards).toHaveLength(1);
     expect(cards[0]!.textContent).toContain('Proposed budget changes: 1');
     expect(cards[0]!.closest('aside[aria-label="Budget assistant"]')).not.toBeNull();
-    expect(host.querySelector('.bud-rules-main .chat-proposal')).toBeNull();
+    expect(host.querySelector('.side-chat-main .chat-proposal')).toBeNull();
   });
 
   it('puts a row on the category the owner picks', async () => {

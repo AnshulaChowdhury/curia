@@ -2,7 +2,8 @@
 // delete. Saving applies them to every transaction whose category the owner has not chosen themselves.
 
 import { useEffect, useState } from 'react';
-import { RulesChat, useChatPanel } from './chat/BudgetChat.js';
+import { BUDGET_ASSISTANT, RulesChat } from './chat/BudgetChat.js';
+import { SideChat, useSidePanel } from './chat/SideChat.js';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
 import { budgetClient, type BudgetLoad } from './budget-data.js';
 
@@ -85,20 +86,13 @@ export function RulesEditor({ client = budgetClient, version = 0, onDirty }: {
 export default function BudgetRulesPage() {
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
-  const { open, started, show, hide } = useChatPanel();
+  const panel = useSidePanel();
   return (
     <BudgetShell active="/budget/rules" wide>
-      <div className={`bud-rules-split${open ? '' : ' is-closed'}`}>
-        <div className="bud-rules-main">
-          {!open && <button type="button" className="btn btn-primary btn-sm bud-chat-open" onClick={show}>Ask the budget assistant</button>}
-          <RulesEditor version={version} onDirty={setDirty} />
-        </div>
-        {started && (
-          <aside className="chat-page bud-chat" aria-label="Budget assistant" hidden={!open}>
-            <RulesChat blocked={dirty ? 'Save or undo your edits to the rules first.' : null} onApplied={() => setVersion(v => v + 1)} onClose={hide} />
-          </aside>
-        )}
-      </div>
+      <SideChat panel={panel} title={BUDGET_ASSISTANT} openLabel="Ask the budget assistant"
+        chat={<RulesChat blocked={dirty ? 'Save or undo your edits to the rules first.' : null} onApplied={() => setVersion(v => v + 1)} onClose={panel.hide} />}>
+        <RulesEditor version={version} onDirty={setDirty} />
+      </SideChat>
     </BudgetShell>
   );
 }

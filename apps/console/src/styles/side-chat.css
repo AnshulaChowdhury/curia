@@ -1,0 +1,45 @@
+/* The assistant beside a page (SideChat.tsx), shared by the budget pages and Projects. On a narrow screen it covers the
+   page. A section that hosts it widens its own body and trims its padding (see app.css and projects.css). */
+/* The panel gives up width first: what it sits beside is a table or a document. */
+.side-chat-split { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 440px); gap: 6px; align-items: start; }
+.side-chat-split.is-closed { grid-template-columns: minmax(0, 1fr); }
+.side-chat-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.side-chat-main > .chat-proposal { margin: 0; }
+.side-chat-open { align-self: flex-end; }
+/* As tall as the window allows below the top bar and the tabs. */
+.chat-page.side-chat { position: sticky; top: 0; height: calc(100vh - 108px); height: calc(100dvh - 108px); min-height: 400px; border: 1px solid var(--app-border); border-radius: 6px; background: var(--app-bg); }
+.chat-page.side-chat[hidden] { display: none; }
+.side-chat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 3px 3px 8px; border-bottom: 1px solid var(--app-border); }
+.side-chat-head .dash-card-title { margin: 0; }
+.side-chat-head .btn-sm { padding: 2px 8px; font-size: 12px; }
+.side-chat .chat-messages { padding: 4px 6px 6px; gap: 6px; scrollbar-gutter: auto; }
+.side-chat .msg-bubble { max-width: 100%; padding: 5px 8px; line-height: 1.4; border-radius: 8px; }
+.side-chat .msg-bubble.user { max-width: 90%; border-radius: 8px 8px 2px 8px; }
+.side-chat .msg-bubble.status, .side-chat .msg-bubble.error { padding: 0; }
+/* Marked-up replies space their own paragraphs: the line breaks between the tags must not show as blank lines. */
+.side-chat .msg-bubble.agent:has(> span > :is(p, ul, ol)) { white-space: normal; }
+.side-chat .msg-bubble.agent :is(p, li) { white-space: pre-line; }
+.side-chat .msg-bubble.agent p, .side-chat .msg-bubble.agent ul { margin-bottom: 5px; }
+.side-chat .msg-bubble.agent > span > :last-child { margin-bottom: 0; }
+.side-chat .msg-time { margin-top: 1px; font-size: 10px; }
+.side-chat .chat-composer { padding: 5px; gap: 5px; }
+.side-chat .chat-composer textarea { min-height: 34px; padding: 7px 8px; }
+.side-chat .chat-composer .btn { height: 34px; padding: 0 10px; }
+.side-chat-cards { flex: none; max-height: 60%; overflow: auto; padding: 0 6px; }
+/* A proposal's months scroll sideways in the panel: the names give up width to them, and the buttons stay in view. */
+.side-chat-cards .chat-proposal-scroll { max-height: 26vh; scroll-padding-left: 170px; }
+.side-chat-cards .chat-proposal tbody th { min-width: 160px; max-width: 170px; }
+/* Proposal cards in the narrow panel. */
+.side-chat-cards .chat-proposal-what { flex-wrap: wrap; white-space: normal; }
+.side-chat-cards .chat-proposal-type { max-width: 100%; }
+/* A table sizes a column by what is in it: this keeps the chosen name readable in the narrow panel. */
+.side-chat-cards .chat-proposal-pick { width: 170px; max-width: 170px; }
+.side-chat-cards .chat-proposal { gap: 6px; margin-bottom: 5px; padding: 6px 8px; }
+/* A page's ready-made request, above the message box. */
+.side-chat-start { margin: 5px 5px 0; }
+/* Thin scrollbars in the theme's colours: the browser's own are a white bar in dark mode. */
+.side-chat .chat-messages, .side-chat-cards { scrollbar-width: thin; scrollbar-color: var(--app-input-bd) transparent; }
+@media (max-width: 900px) {
+  .side-chat-split { grid-template-columns: minmax(0, 1fr); }
+  .chat-page.side-chat { position: fixed; inset: 4px; height: auto; min-height: 0; z-index: 60; }
+}

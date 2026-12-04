@@ -5,13 +5,14 @@ import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
 import type { VentureLoad } from './venture-data.js';
+import { ProjectsChat } from './chat/ProjectsChat.js';
 import '../styles/projects.css';
 
 export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'data';
 
 /**
- * Layout shared by the Projects pages: sidebar, topbar and a tab bar. The tabs that belong to one business appear once
- * a business is chosen; later steps add the scorecard and the rest beside them.
+ * Layout shared by the Projects pages: sidebar, topbar, a tab bar, and the assistant beside the page. The tabs that
+ * belong to one business appear once a business is chosen; later steps add the scorecard and the rest beside them.
  */
 export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTab; nodeId?: string; children: ReactNode }) {
   const [theme, setTheme] = useTheme();
@@ -59,7 +60,9 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
             )}
           </nav>
           <div className="ven-scroll">
-            <div className="ven-body">{children}</div>
+            <div className="ven-body">
+              <ProjectsChat>{children}</ProjectsChat>
+            </div>
           </div>
         </main>
       </div>
