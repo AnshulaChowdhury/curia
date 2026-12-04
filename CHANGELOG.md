@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Chat attachments** — attach business plans and pro formas (.docx, .pdf, .md, .xlsx, .csv) in chat.
 - **Business plan import plan** — design for setting up a business from an attached plan and pro forma.
 - **Projects assistant panel** — chat with the assistant beside every Projects page, open or hidden as you left it.
 - **Project Manager** — proposes goals, rocks, tasks, issues and measurables; you apply all or none. (ADR-096)

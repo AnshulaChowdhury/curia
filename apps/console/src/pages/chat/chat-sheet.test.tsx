@@ -23,8 +23,8 @@ describe('when the chat may frame the sheet', () => {
 
 describe('controls', () => {
   it('opens a file chooser when ready, and otherwise reloads the chat', () => {
-    expect(renderToStaticMarkup(<AttachButton ready busy={false} onFile={noop} />)).toContain('type="file"');
-    const link = renderToStaticMarkup(<AttachButton ready={false} busy={false} onFile={noop} />);
+    expect(renderToStaticMarkup(<AttachButton ready busy={false} onFiles={noop} />)).toContain('type="file"');
+    const link = renderToStaticMarkup(<AttachButton ready={false} busy={false} onFiles={noop} />);
     expect(link).toContain('href="/chat?attach=1"');
     expect(link).not.toContain('type="file"');
   });
