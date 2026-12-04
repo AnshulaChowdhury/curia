@@ -48,7 +48,7 @@ describe('a personal project', () => {
   });
 
   it('says so on a tab it does not keep, instead of showing it', async () => {
-    for (const active of ['vision', 'rocks', 'meeting'] as ProjectsTab[]) {
+    for (const active of ['vision', 'proforma', 'rocks', 'meeting'] as ProjectsTab[]) {
       await show(<ProjectsShell active={active} nodeId="me" client={{ loadNodes }}><p>the {active} page</p></ProjectsShell>);
       expect(host.textContent).toContain('Not part of a personal project');
       expect(host.textContent).not.toContain(`the ${active} page`);
@@ -59,7 +59,7 @@ describe('a personal project', () => {
 
   it('leaves a business with every tab', async () => {
     await show(<ProjectsShell active="vision" nodeId="shop" client={{ loadNodes }}><p>the vision</p></ProjectsShell>);
-    expect(tabs()).toEqual(['Businesses', 'Data', 'Vision', 'Scorecard', 'Rocks', 'To-dos', 'Issues', 'Meeting', 'Files']);
+    expect(tabs()).toEqual(['Businesses', 'Data', 'Vision', 'Pro forma', 'Scorecard', 'Rocks', 'To-dos', 'Issues', 'Meeting', 'Files']);
     expect(host.textContent).toContain('the vision');
   });
 
