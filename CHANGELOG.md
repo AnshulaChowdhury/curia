@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Plan review card** — untick, edit and settle proposed items in chat; files are kept on Apply.
 - **Business plan import** — the Project Manager proposes vision, goals, rocks, scorecard, issues from attached files. (ADR-097)
 - **Chat attachments** — attach business plans and pro formas (.docx, .pdf, .md, .xlsx, .csv) in chat.
 - **Business plan import plan** — design for setting up a business from an attached plan and pro forma.

@@ -66,7 +66,7 @@ describe('console API authentication', () => {
     await app.register(chatFileRoutes, { ...shared, files: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(141);
+    expect(routes.length).toBeGreaterThanOrEqual(143);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

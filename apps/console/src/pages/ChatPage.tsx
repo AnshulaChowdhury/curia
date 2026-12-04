@@ -20,6 +20,8 @@ import { RuleProposalCard } from './chat/RuleProposalCard.js';
 import { useCommentProposal } from './chat/useCommentProposal.js';
 import { CommentProposalCard } from './chat/CommentProposalCard.js';
 import { useSplitProposal } from './chat/useSplitProposal.js';
+import { useVentureProposal } from './chat/useVentureProposal.js';
+import { VentureProposalCard } from './chat/VentureProposalCard.js';
 import { SplitProposalCard } from './chat/SplitProposalCard.js';
 
 export default function ChatPage() {
@@ -39,12 +41,15 @@ export default function ChatPage() {
   const rules = useRuleProposal(conversationId, work !== null);
   const notes = useCommentProposal(conversationId, work !== null, undefined, changes.proposal?.id);
   const splits = useSplitProposal(conversationId, work !== null);
+  const plan = useVentureProposal(conversationId, work !== null);
   // "yes" while one proposal is on screen approves it here, without going through the assistant. With more on screen it
   // would be a guess which was meant, so the assistant gets it.
+  // A plan proposal with choices still open is never applied by "yes", and while it waits a "yes" is not taken as meant
+  // for another card either.
   const say = (text: string) => {
     const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : []),
-      ...(splits.proposal ? [splits.apply] : [])];
-    if (waiting.length === 1 && isApproval(text)) void waiting[0]!(); else send(text);
+      ...(splits.proposal ? [splits.apply] : []), ...(plan.proposal ? [plan.apply] : [])];
+    if (waiting.length === 1 && isApproval(text) && !(plan.proposal && plan.blocked)) void waiting[0]!(); else send(text);
   };
 
   useEffect(() => {
@@ -83,6 +88,9 @@ export default function ChatPage() {
                   onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
                 <SplitProposalCard proposal={splits.proposal} outcome={splits.outcome} error={splits.error} busy={splits.busy}
                   onApply={() => void splits.apply()} onDiscard={() => void splits.discard()} onDismiss={splits.dismiss} />
+                <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} note={plan.note}
+                  onApply={() => void plan.apply()} onDiscard={() => void plan.discard()} onDismiss={plan.dismiss}
+                  onRevise={r => void plan.revise(r)} onSaveFiles={() => void plan.saveFiles()} />
                 <FilesBar files={files.files} busy={files.busy} error={files.error} onDetach={id => void files.detach(id)} onDismiss={files.dismissError} />
                 <SheetBar sheet={attachment.sheet} ready={framing} open={sheetOpen} busy={attachment.busy} error={attachment.error}
                   hint={askedToAttach} onToggle={() => setSheetOpen(o => !o)} onDetach={() => { void attachment.detach(); void files.detachSpreadsheet(); }} />

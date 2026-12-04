@@ -22,7 +22,7 @@ describe('reading what the assistant proposed', () => {
     expect(() => readChanges([{ kind: 'adopt-vision' }])).toThrow(/kind must be one of/);
   });
   it('describes each kind in a line for the card, keyed by its place in the list', () => {
-    expect(view({ kind: 'issue', fields: { title: 'Late', horizon: 'short_term' } }, 0)).toEqual({ key: '0', kind: 'issue', title: 'Late', detail: 'short term' });
+    expect(view({ kind: 'issue', fields: { title: 'Late', horizon: 'short_term' } }, 0)).toEqual({ key: '0', kind: 'issue', title: 'Late', detail: 'short term', editable: { title: 'Late', horizon: 'short_term' } });
     expect(view({ kind: 'todo', fields: { title: 'Call', owner: 'curia' } }, 3).detail).toBe('curia, due in a week');
   });
 });
