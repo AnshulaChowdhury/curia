@@ -58,6 +58,8 @@ export interface ReportSummary {
 
 export interface ReportLine {
   id: string; transactionId: string; date: string; account: string; payee: string; description: string; amountCents: number; categoryName: string;
+  /** One part of a split transaction: the amount is that part's. Leaving it off leaves off the whole transaction. */
+  splitPart?: boolean;
   expenseAccount: Ref | null; taxCode: Ref | null; qboClass: Ref | null;
   own: { expenseAccount: boolean; taxCode: boolean; qboClass: boolean };
   memo: string; receiptKept: boolean; moved: boolean; changes: string[];

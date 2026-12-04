@@ -17,7 +17,9 @@ Approved 2026-12-04. Decision record: [ADR-093](../adr/093-a-split-transaction-c
 2. **Screen** — a Split action on transaction rows (Categorise, Reconcile): one row per part (category, amount or %),
    "left to assign", Unsplit; split rows show their parts. Percent is converted to cents in the browser; the last part
    takes the rounding.
-3. **Company expenses** — one report line per part in a company-expense category; `expense_report_lines` keyed by
-   transaction and part instead of transaction alone. Submitted reports unchanged.
+3. **Company expenses** ([ADR-094](../adr/094-a-company-expense-line-is-a-transaction-or-one-part-of-a-split.md)) —
+   one report line per part in a company-expense category; `expense_report_lines` keyed by transaction and part
+   category (migration 158). Leaving off stays per transaction. Submitted reports unchanged, part lines flagged when
+   the split changes.
 4. **Assistant** — `budget-transactions` and `budget-summary` show parts; the specialist proposes a split on a card the
    owner applies, as for other budget proposals (ADR-067).

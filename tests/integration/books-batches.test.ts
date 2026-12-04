@@ -397,6 +397,83 @@ describeIf('company expense reports', () => {
     });
   });
 
+  describe('split transactions (ADR-094)', () => {
+    const budget = () => new BudgetStore(pool);
+    const part = (categoryId: string, amountCents: number) => ({ categoryId, amountCents });
+    const linesOf = async () => (await Promise.all((await reports()).map(r => store.report(r.id)))).flatMap(r => r.lines);
+
+    it('puts each company part of a split on its own line, at the part\'s amount, and follows the split as it changes', async () => {
+      const office = await category('Office');
+      const meals = await category('Meals', { ...FILLED, location: at('loc-b'), expenseAccount: at('acc-2') });
+      const home = await category('Home', null);
+      const shop = await spend(office, '2030-03-02', -10000);
+      expect((await reports()).map(r => [r.location.id, r.totalCents])).toEqual([['loc-a', 10000]]);
+      const whole = (await linesOf())[0]!;
+      expect(whole.splitPart).toBe(false);
+
+      await budget().split(shop, [part(office, -6000), part(meals, -3000), part(home, -1000)]);
+      expect((await reports()).map(r => [r.location.id, r.totalCents]).sort()).toEqual([['loc-a', 6000], ['loc-b', 3000]]);
+      let lines = await linesOf();
+      expect(lines.map(l => [l.categoryName, l.amountCents, l.splitPart]).sort()).toEqual([['X-Meals', 3000, true], ['X-Office', 6000, true]]);
+      // The whole transaction's line went: it is a new line now.
+      expect(lines.some(l => l.id === whole.id)).toBe(false);
+
+      // A part's line keeps what the owner chose on it while the split changes around it.
+      const officeLine = lines.find(l => l.categoryName === 'X-Office')!;
+      const [loca] = (await reports()).filter(r => r.location.id === 'loc-a');
+      await store.updateLine(loca!.id, officeLine.id, { memo: 'printer paper' });
+      await budget().split(shop, [part(office, -7000), part(home, -3000)]);
+      lines = await linesOf();
+      expect(lines.map(l => [l.id, l.amountCents, l.memo])).toEqual([[officeLine.id, 7000, 'printer paper']]);
+
+      // Unsplit, it waits for a category and is no expense.
+      await budget().unsplit(shop);
+      expect(await reports()).toEqual([]);
+    });
+
+    it('counts a split transaction once among those needing a location or a label', async () => {
+      const nowhere = await category('Nowhere', {});
+      const also = await category('Also nowhere', {});
+      const shop = await spend(nowhere, '2030-03-02', -100, 'X Plain Card');
+      await budget().split(shop, [part(nowhere, -60), part(also, -40)]);
+      const page = await store.refresh();
+      expect(page.attention.noLocation.map(c => [c.name, c.transactions]).sort()).toEqual([['X-Also nowhere', 1], ['X-Nowhere', 1]]);
+      const ready = await category('Ready');
+      await budget().split(shop, [part(ready, -60), part(also, -40)]);
+      expect((await store.refresh()).attention.unlabelled).toEqual([{ account: 'X Plain Card', transactions: 1 }]);
+    });
+
+    it('leaves off the whole transaction from a part, and flags a submitted part whose split changed', async () => {
+      const office = await category('Office');
+      const meals = await category('Meals');
+      const home = await category('Home', null);
+      await label('One', 'X Card');
+      const shop = await spend(office, '2030-03-02', -10000);
+      await budget().split(shop, [part(office, -6000), part(meals, -4000)]);
+      let [draft] = await reports();
+      expect(draft!.totalCents).toBe(10000);
+      const first = (await store.report(draft!.id)).lines[0]!;
+      await store.leaveOff(draft!.id, first.id);
+      let page = await store.refresh();
+      expect(page.reports).toEqual([]);
+      expect(page.leftOff).toMatchObject([{ transactionId: shop, amountCents: 10000 }]);
+      await store.restore(shop);
+
+      [draft] = await reports();
+      await submit(draft!.id);
+      await budget().split(shop, [part(office, -5000), part(home, -5000)]);
+      const report = await store.report(draft!.id);
+      expect(report.lines.map(l => [l.categoryName, l.changes]).sort()).toEqual([
+        ['X-Meals', ['Its split changed', 'No longer a company expense']],
+        ['X-Office', ['Its split changed']],
+      ]);
+      page = await store.refresh();
+      expect(page.reports.find(r => r.id === draft!.id)!.changedCount).toBe(2);
+      // The submitted lines stay as submitted; nothing new is owed for the office part already reported.
+      expect(page.reports.map(r => [r.state, r.totalCents])).toEqual([['submitted', 10000]]);
+    });
+  });
+
   describe('submitting', () => {
     it('needs a payee, a total above zero, every QuickBooks choice and the lines the owner saw', async () => {
       const bare = await category('Bare', { location: at('loc-a') });
