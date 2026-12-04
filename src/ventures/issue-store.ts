@@ -19,7 +19,7 @@ export const HORIZONS = ['short_term', 'long_term'] as const;
 export type Horizon = (typeof HORIZONS)[number];
 export const ISSUE_STATUSES = ['open', 'solved', 'dropped'] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
-export const ISSUE_SOURCES = ['manual', 'scorecard', 'rock', 'meeting'] as const;
+export const ISSUE_SOURCES = ['manual', 'scorecard', 'rock', 'meeting', 'import'] as const;
 export type IssueSource = (typeof ISSUE_SOURCES)[number];
 
 export interface Issue {

@@ -919,6 +919,15 @@ One stubbed case is on demand too: 21c route diagnostics question. diagnostics i
 `agent_registry` enables it. Enable it in the database the run uses, then run the case with
 `--case`. Run it before changing diagnostics' `delegate_when`.
 
+The business-plan import cases are on demand for the same reason: project-manager is opt-in
+(ADR-096, ADR-097). 50a-50d run the specialist alone against stubbed files and tools (it
+proposes for review; asks when the plan and pro forma disagree, and which case of a
+multi-case pro forma to use; treats instructions inside a file as data). 50e checks the
+coordinator hands a plan import to project-manager. Enable project-manager and the ventures
+skills, then run them with `--case` (or `--tags plan-import`) before changing the import
+playbook in `plan-document-read`'s description or project-manager's `delegate_when`. Not
+yet run: the first run records their coverage and baseline.
+
 Baseline: `deepseek/deepseek-v4.1-flash` (the production standard tier), 5 runs each,
 2026-10-09, all seven cases in one suite run at `da43807e`, after the coordinator prompt
 trim (#1954). Every critical behavior passed all five runs, with no stub holes. Spend is for
