@@ -15,6 +15,9 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Projects Files tab** — each business keeps its business plans and pro formas; upload, download, archive.
+- **Plan review card** — untick, edit and settle proposed items in chat; files are kept on Apply.
+- **Business plan import** — the Project Manager proposes vision, goals, rocks, scorecard, issues from attached files. (ADR-097)
 - **Chat attachments** — attach business plans and pro formas (.docx, .pdf, .md, .xlsx, .csv) in chat.
 - **Business plan import plan** — design for setting up a business from an attached plan and pro forma.
 - **Projects assistant panel** — chat with the assistant beside every Projects page, open or hidden as you left it.
@@ -39,6 +42,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 ### Changed
 
 - **Assistant side panel** — budget and Projects pages now share one panel component.
+- **Plan disagreements** — where a plan and pro forma differ, you choose; nothing applies until you do.
 - **Budget categories** — moved to their own tab; editing now opens under the category.
 - **Categories search** — filter the Categories tab by name or type.
 - **Net worth projection** — adds opening balances, starting this month from today’s net worth. (ADR-084)

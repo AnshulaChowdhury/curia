@@ -287,6 +287,7 @@ import { CommentStore, type BudgetCommenter } from './budget/comment-store.js';
 import { SplitProposalStore, type BudgetSplitter } from './budget/split-proposals.js';
 import { VentureProposalStore } from './ventures/assistant/proposal-store.js';
 import { VentureReader, type VenturesAssistant } from './ventures/assistant/reader.js';
+import { ChatFileReader } from './chat-files/file-reader.js';
 import { NodeStore as VentureNodeStore } from './ventures/node-store.js';
 import { VisionStore as VentureVisionStore } from './ventures/vision-store.js';
 import { TractionStore as VentureTractionStore } from './ventures/traction-store.js';
@@ -1789,11 +1790,16 @@ async function main(): Promise<void> {
     ventureIssues, new VentureScorecardStore(pool, ventureIssues, config.timezone ?? 'UTC'),
   );
   const ventureProposals = new VentureProposalStore(pool, taskRepo, logger, config.timezone ?? 'UTC');
+  const chatFileReader = new ChatFileReader(pool, injectionScanner);
   const venturesAssistant: VenturesAssistant = {
     businesses: () => ventureReader.businesses(),
     overview: nodeId => ventureReader.overview(nodeId),
     scorecard: (nodeId, weeks) => ventureReader.scorecard(nodeId, weeks),
-    propose: (conversationId, nodeId, summary, changes) => ventureProposals.propose(conversationId, nodeId, summary, changes),
+    propose: (conversationId, nodeId, summary, changes, sourceFiles) => ventureProposals.propose(conversationId, nodeId, summary, changes, sourceFiles),
+    // The business plan and pro forma the owner attached in the chat (ADR-097): read as data, through the same scanner.
+    attachments: conversationId => chatFileReader.attachments(conversationId),
+    readDocument: (conversationId, fileId, from) => chatFileReader.readDocument(conversationId, fileId, from),
+    readSheet: (conversationId, from) => budgetSheetReader.read(conversationId, { from }),
   };
   // The principal's yes or no on a personal-data ask, per thread (#2312): approve/deny write
   // it, band review reads it. A yes on a strongly linked thread learns the requester onto the outreach row.

@@ -47,6 +47,8 @@ import { ventureScorecardRoutes } from './routes/ventures-scorecard.js';
 import { ventureMetricRoutes } from './routes/ventures-metrics.js';
 import { ventureProposalRoutes } from './routes/ventures-proposals.js';
 import { chatFileRoutes } from './routes/chat-files.js';
+import { ventureFileRoutes } from './routes/ventures-files.js';
+import { VentureFileStore } from '../../ventures/file-store.js';
 import { ChatFileStore } from '../../chat-files/chat-file-store.js';
 import { VentureProposalStore } from '../../ventures/assistant/proposal-store.js';
 import { MetricStore } from '../../ventures/metrics/metric-store.js';
@@ -750,6 +752,8 @@ export class HttpAdapter implements Channel {
       // Goals, rocks and their tasks make manual-only tasks through the task repository (ADR-087).
       // Files the owner attaches in the web chat (a business plan, a pro forma): kept 7 days unless filed to a business.
       await this.app.register(chatFileRoutes, { logger, files: new ChatFileStore(pool, logger), webAppBootstrapSecret, sessions });
+      // A business's own files, on its Files tab (ADR-097).
+      await this.app.register(ventureFileRoutes, { logger, files: new VentureFileStore(pool), webAppBootstrapSecret, sessions });
       if (this.config.taskRepo) {
         const traction = new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC');
         await this.app.register(ventureTractionRoutes, { logger, traction, webAppBootstrapSecret, sessions });

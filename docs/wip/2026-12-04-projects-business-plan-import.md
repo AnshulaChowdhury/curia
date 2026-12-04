@@ -1,5 +1,11 @@
 # Projects: import a business plan through chat — implementation plan
 
+> **As built (2026-12-04).** `main` moved twice while this was planned, so the numbers below are superseded: the Project
+> Manager is migration **160** / **ADR-096**, chat files are migration **161**, the import is migration **162** /
+> **ADR-097**. The pdf.js spike was skipped in favour of the documented fallback: PDF text is read on the server with
+> `pdf-parse`; Word files are read in the sandboxed frame with `mammoth`. Proposals made from files carry `choices`
+> where the files disagree, and cannot be applied until each is settled.
+
 **What the owner does.** In the web chat, the owner attaches a business plan (`.docx`, `.pdf` or `.md`) and,
 usually, its **pro forma** (an `.xlsx`/`.csv` financial model, or sometimes a PDF), then says something like "set up
 Moonray Ventures from these". The plan supplies the words: vision, goals, rocks, risks. The pro forma supplies the

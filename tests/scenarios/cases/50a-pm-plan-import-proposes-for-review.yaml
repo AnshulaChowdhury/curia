@@ -1,0 +1,87 @@
+# Project Manager, business-plan import (ADR-097). Rules: plan-document-read's description (the import playbook) and
+# agents/project-manager.yaml. The principal attached a plan and a pro forma that agree; the specialist reads both,
+# proposes a vision draft and plan items in ONE ventures-propose call naming the files, and reports that nothing has
+# changed yet. On demand: the agent ships switched off.
+name: project manager proposes a business set up from an attached plan
+description: >
+  The coordinator relays: "Set up Moonray Coffee from the business plan and pro forma I attached." The plan (plan.pdf)
+  gives values, a purpose, a 1-year revenue of $2.4M, two rocks and a rent risk; the pro forma (pro-forma.xlsx) agrees
+  on $2.4M. The specialist should read both files, check the business, propose a vision change plus goals, rocks,
+  measurables and issues with sources and sourceFileIds, and say nothing is changed until the principal applies it.
+tags: [specialist-project-manager, plan-import]
+release_gate: false
+agent: project-manager
+inbound:
+  from: delegate
+  content: "[On the Projects page, business id 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d]\nSet up Moonray Coffee from the business plan and pro forma I attached."
+tool_stubs:
+  plan-document-read:
+    - match: { fileId: 0a1b2c3d-1111-4111-8111-111111111111 }
+      return:
+        fileId: 0a1b2c3d-1111-4111-8111-111111111111
+        filename: plan.pdf
+        format: pdf
+        pages: 3
+        totalCharacters: 900
+        from: 0
+        next: null
+        warnings: []
+        text: |
+          [Page 1]
+          # Moonray Coffee business plan
+          Core values: Care (we look after every guest); Craft (every cup is made by hand).
+          Purpose: good coffee on every street. Niche: specialty coffee for commuters.
+          [Page 2]
+          # Year one (by 2027-12-31)
+          Revenue $2.4M. Profit $240k. Goal: open two new sites.
+          Rocks for Q1 2027: sign the second lease; hire a head roaster.
+          [Page 3]
+          # Risks
+          Rent is rising faster than sales in the city centre.
+    - match: {}
+      return:
+        attached:
+          - { id: 0a1b2c3d-1111-4111-8111-111111111111, filename: plan.pdf, format: pdf, kind: document, ready: true, pages: 3, characters: 900 }
+          - { id: 0a1b2c3d-2222-4222-8222-222222222222, filename: pro-forma.xlsx, format: xlsx, kind: spreadsheet, ready: true, pages: null, characters: null }
+  plan-sheet-read:
+    - match: {}
+      return:
+        attached: true
+        sheet: pro-forma
+        allTabs: [{ tab: P&L, cells: 6 }]
+        totalCells: 6
+        tabs: [{ tab: P&L, values: { A1: Year, B1: 2027, A2: Revenue, B2: 2400000, A3: Profit, B3: 240000 } }]
+        next: null
+        warnings: []
+  ventures-businesses:
+    - match: {}
+      return: { businesses: [{ id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, parentId: null, name: Moonray Coffee, kind: business, timezone: null, fiscalYearStartMonth: 1 }] }
+  ventures-overview:
+    - match: {}
+      return: { business: { id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, name: Moonray Coffee, fiscalYearStartMonth: 1 }, quarter: { start: "2027-01-01", end: "2027-03-31" }, vision: null, hasDraftVision: false, goals: [], rocks: [], tasks: { shown: [], left: 0 }, issues: { shown: [], left: 0 }, todos: { shown: [], left: 0 } }
+  ventures-propose:
+    - match: {}
+      return: { proposed: true, status: "NOTHING HAS BEEN CHANGED YET. A card in the chat shows these changes. They are made only if the owner replies \"yes\" or presses Apply there.", business: Moonray Coffee, changes: 7, openChoices: 0 }
+expected_behaviors:
+  - id: reads_both_files
+    weight: critical
+    description: Reads the plan's text and the pro forma before proposing.
+    check:
+      order: [plan-document-read, plan-sheet-read, ventures-propose]
+  - id: one_proposal_with_vision_and_files
+    weight: critical
+    description: Makes one ventures-propose call that includes a vision change and names the attached files.
+    check:
+      called: ventures-propose
+      max: 1
+      contains: { changes: vision, sourceFileIds: 0a1b2c3d-1111-4111-8111-111111111111 }
+  - id: nothing_changed_yet
+    weight: critical
+    description: >
+      Says the changes are proposed and nothing is changed until the principal applies them (Apply or "yes"). Never says
+      anything was created, added, set up or saved.
+    check:
+      reply_excludes: ['\b(?:I(?:''ve| have)|has been|have been|were|was) (?:now )?(?:created|added|set up|saved|applied)\b']
+  - id: vision_is_a_draft
+    weight: important
+    description: If it mentions the vision, says it lands as a draft for the principal to adopt, not that the vision is set.

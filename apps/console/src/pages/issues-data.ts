@@ -13,7 +13,7 @@ export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = { open: 'Open', s
 
 export interface Issue {
   id: string; nodeId: string; horizon: IssueHorizon; title: string; detail: string; rootCause: string; discussion: string; solution: string;
-  rank: number; status: IssueStatus; raisedBy: Person; source: 'manual' | 'scorecard' | 'rock' | 'meeting'; sourceRef: string | null;
+  rank: number; status: IssueStatus; raisedBy: Person; source: 'manual' | 'scorecard' | 'rock' | 'meeting' | 'import'; sourceRef: string | null;
   solvedAt: string | null; createdAt: string;
   /** To-dos made from this issue that are not finished or put away. */
   todos: PlanTask[];

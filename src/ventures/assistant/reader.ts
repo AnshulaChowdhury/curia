@@ -8,6 +8,8 @@ import type { TractionStore } from '../traction-store.js';
 import type { IssueStore } from '../issue-store.js';
 import type { ScorecardStore } from '../scorecard-store.js';
 import type { VentureProposer } from './proposal-store.js';
+import type { AttachedFileForAgent, DocumentReadForAgent } from '../../chat-files/file-reader.js';
+import type { SheetReadForAgent } from '../../budget/sheet-reader.js';
 
 export const MAX_ROWS = 60;
 
@@ -16,6 +18,10 @@ export interface VenturesAssistant extends VentureProposer {
   businesses(): Promise<unknown>;
   overview(nodeId: string): Promise<unknown>;
   scorecard(nodeId: string, weeks?: unknown): Promise<unknown>;
+  /** The files attached to the chat the request came from (ADR-097), never another chat's. */
+  attachments(conversationId: string): Promise<AttachedFileForAgent[]>;
+  readDocument(conversationId: string, fileId: unknown, from?: unknown): Promise<DocumentReadForAgent>;
+  readSheet(conversationId: string, from?: number): Promise<SheetReadForAgent | null>;
 }
 
 export class VentureReader implements Pick<VenturesAssistant, 'businesses' | 'overview' | 'scorecard'> {
