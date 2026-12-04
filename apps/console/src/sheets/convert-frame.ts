@@ -1,8 +1,10 @@
-// Runs the third-party spreadsheet converter, alone, in a sandboxed frame with no network and no access to the console
-// (the server sends that policy with this page). It takes one file's bytes from the page that framed it and hands back
-// the converted workbook. Nothing it returns is trusted: the server cleans it before storing it.
+// Runs the third-party file converters, alone, in a sandboxed frame with no network and no access to the console (the
+// server sends that policy with this page). It takes one file's bytes from the page that framed it and hands back the
+// converted workbook, or a Word document's text. Nothing it returns is trusted: the server cleans it before storing it.
 
 import LuckyExcel from '@zwight/luckyexcel';
+import mammoth from 'mammoth';
+import { htmlToText } from './html-text.js';
 import type { FromConverter, ToConverter } from './protocol.js';
 import { numbersFromText } from './csv-numbers.js';
 import { trimBlanks } from './trim-blanks.js';
@@ -18,11 +20,24 @@ function convert(name: string, bytes: ArrayBuffer): Promise<unknown> {
   });
 }
 
+/** A Word document's text. Mammoth reads only the document's text and structure; images and embedded objects are dropped. */
+async function wordText(bytes: ArrayBuffer): Promise<string> {
+  const { value } = await mammoth.convertToHtml({ arrayBuffer: bytes });
+  return htmlToText(value, new DOMParser());
+}
+
 function serve(port: MessagePort): void {
   const reply = (message: FromConverter) => port.postMessage(message);
   port.onmessage = event => {
     const message = event.data as ToConverter;
     if (message?.kind !== 'convert' || typeof message.name !== 'string' || !(message.bytes instanceof ArrayBuffer)) return;
+    if (message.name.toLowerCase().endsWith('.docx')) {
+      wordText(message.bytes).then(
+        text => reply({ kind: 'document', text }),
+        (error: unknown) => reply({ kind: 'failed', message: String(error instanceof Error ? error.message : error).slice(0, 200) }),
+      );
+      return;
+    }
     convert(message.name, message.bytes).then(
       workbook => reply({ kind: 'done', workbook: JSON.parse(JSON.stringify(workbook)) as unknown }),
       (error: Error) => reply({ kind: 'failed', message: String(error.message).slice(0, 200) }),

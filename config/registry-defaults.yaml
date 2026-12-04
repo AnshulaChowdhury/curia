@@ -84,6 +84,9 @@ tools:
   # NOTE: books skills (books-summary, books-review-queue, books-uploads) excluded — they read the
   #        principal's QuickBooks balances and bank-file queue and are the read-only books
   #        agent's toolset (ADR-060). Opt-in: enable them alongside the books agent.
+  # NOTE: ventures skills (ventures-businesses, ventures-overview, ventures-scorecard, ventures-propose) excluded — they read the
+  #        principal's businesses and are the read-only projects agent's toolset (ADR-096). Opt-in: enable
+  #        them alongside the project-manager agent.
   # NOTE: budget skills (budget-summary, budget-plan, budget-net-worth, budget-needs-review, budget-transactions, budget-sheet-read, budget-propose) excluded — they read the
   #        principal's personal budget and are the read-only budget agent's toolset (ADR-062). Opt-in: enable
   #        them alongside the budget agent.
@@ -105,6 +108,8 @@ agents:
   # NOTE: ceo-inbox excluded — specialized inbox agent; must be enabled manually
   # NOTE: books excluded — principal-only, read-only bookkeeping agent (ADR-060). Opt-in: it reads
   #        financial data, so an operator enables it (and its skills) manually.
+  # NOTE: project-manager excluded — principal-only, read-only projects agent (ADR-096). Opt-in: it reads the principal's
+  #        business plans, so an operator enables it (and its skills) manually.
   # NOTE: budget excluded — principal-only, read-only personal budget agent (ADR-062). Opt-in: it reads
   #        personal financial data, so an operator enables it (and its skills) manually.
   # NOTE: diagnostics excluded — principal-only, read-only forensic agent (#1356). Opt-in:

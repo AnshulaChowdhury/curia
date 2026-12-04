@@ -5,10 +5,10 @@ import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
 import type { VentureLoad } from './venture-data.js';
-import { ProjectsChat } from './chat/ProjectsChat.js';
+import { ProjectsAssistant } from './chat/ProjectsAssistant.js';
 import '../styles/projects.css';
 
-export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'data';
+export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'files' | 'data';
 
 /**
  * Layout shared by the Projects pages: sidebar, topbar, a tab bar, and the assistant beside the page. The tabs that
@@ -56,12 +56,15 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
                 <Link to="/projects/$nodeId/meeting" params={{ nodeId }} className={`ven-tab${active === 'meeting' ? ' is-active' : ''}`} aria-current={active === 'meeting' ? 'page' : undefined}>
                   Meeting
                 </Link>
+                <Link to="/projects/$nodeId/files" params={{ nodeId }} className={`ven-tab${active === 'files' ? ' is-active' : ''}`} aria-current={active === 'files' ? 'page' : undefined}>
+                  Files
+                </Link>
               </>
             )}
           </nav>
           <div className="ven-scroll">
             <div className="ven-body">
-              <ProjectsChat>{children}</ProjectsChat>
+              <ProjectsAssistant nodeId={nodeId}>{version => <div key={version}>{children}</div>}</ProjectsAssistant>
             </div>
           </div>
         </main>

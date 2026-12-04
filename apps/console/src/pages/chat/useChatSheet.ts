@@ -26,7 +26,8 @@ export interface ChatSheet {
   leaving: SheetInfo | null;
   busy: boolean;
   error: string | null;
-  add: (file: File) => Promise<void>;
+  /** The sheet made from the file, or null when it could not be (the reason is in `error`). */
+  add: (file: File) => Promise<SheetInfo | null>;
   detach: () => Promise<void>;
 }
 
@@ -59,19 +60,22 @@ export function useChatSheet(
     return () => window.clearTimeout(timer);
   }, [leaving]);
 
-  const add = useCallback(async (file: File) => {
+  const add = useCallback(async (file: File): Promise<SheetInfo | null> => {
     const problem = fileProblem(file);
-    if (problem) { setError(problem); return; }
+    if (problem) { setError(problem); return null; }
     setBusy(true); setError(null);
+    let made: SheetInfo | null = null;
     try {
       const workbook = await convert(file);
       changes.current += 1;
-      setSheet(await client.create(file.name.replace(/\.(xlsx|csv)$/i, ''), workbook, ensureConversationId()));
+      made = await client.create(file.name.replace(/\.(xlsx|csv)$/i, ''), workbook, ensureConversationId());
+      setSheet(made);
     } catch (err) {
       console.error('[useChatSheet] attach failed:', err);
       setError(message(err));
     }
     setBusy(false);
+    return made;
   }, [client, convert, ensureConversationId]);
 
   const detach = useCallback(async () => {

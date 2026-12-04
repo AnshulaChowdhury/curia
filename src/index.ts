@@ -285,6 +285,14 @@ import { LabelStore } from './budget/label-store.js';
 import { RuleProposalStore, type BudgetRuleAssistant } from './budget/rule-proposals.js';
 import { CommentStore, type BudgetCommenter } from './budget/comment-store.js';
 import { SplitProposalStore, type BudgetSplitter } from './budget/split-proposals.js';
+import { VentureProposalStore } from './ventures/assistant/proposal-store.js';
+import { VentureReader, type VenturesAssistant } from './ventures/assistant/reader.js';
+import { ChatFileReader } from './chat-files/file-reader.js';
+import { NodeStore as VentureNodeStore } from './ventures/node-store.js';
+import { VisionStore as VentureVisionStore } from './ventures/vision-store.js';
+import { TractionStore as VentureTractionStore } from './ventures/traction-store.js';
+import { IssueStore as VentureIssueStore } from './ventures/issue-store.js';
+import { ScorecardStore as VentureScorecardStore } from './ventures/scorecard-store.js';
 import { PlaidClient, plaidCredentialsFrom } from './budget/plaid-client.js';
 import { booksServiceFromEnv } from './books/books-service-client.js';
 import { PipelineStateStore } from './books/pipeline-state-store.js';
@@ -1775,6 +1783,24 @@ async function main(): Promise<void> {
   // The principal's own company is never an outreach org domain, on either side (#2312).
   const outreachNonOrgDomains = principalOrgDomainSet(yamlConfig.security?.principal_org_domains ?? []);
   const taskRepo = new TaskRepo(pool, bus, logger, config.timezone, workingDocsRepo, taskOutreachRepo);
+  // The projects assistant (ADR-096): reads a business's plan and scorecard, and proposes changes the owner applies.
+  const ventureIssues = new VentureIssueStore(pool);
+  const ventureReader = new VentureReader(
+    new VentureNodeStore(pool), new VentureVisionStore(pool), new VentureTractionStore(pool, taskRepo, config.timezone ?? 'UTC'),
+    ventureIssues, new VentureScorecardStore(pool, ventureIssues, config.timezone ?? 'UTC'),
+  );
+  const ventureProposals = new VentureProposalStore(pool, taskRepo, logger, config.timezone ?? 'UTC');
+  const chatFileReader = new ChatFileReader(pool, injectionScanner);
+  const venturesAssistant: VenturesAssistant = {
+    businesses: () => ventureReader.businesses(),
+    overview: nodeId => ventureReader.overview(nodeId),
+    scorecard: (nodeId, weeks) => ventureReader.scorecard(nodeId, weeks),
+    propose: (conversationId, nodeId, summary, changes, sourceFiles) => ventureProposals.propose(conversationId, nodeId, summary, changes, sourceFiles),
+    // The business plan and pro forma the owner attached in the chat (ADR-097): read as data, through the same scanner.
+    attachments: conversationId => chatFileReader.attachments(conversationId),
+    readDocument: (conversationId, fileId, from) => chatFileReader.readDocument(conversationId, fileId, from),
+    readSheet: (conversationId, from) => budgetSheetReader.read(conversationId, { from }),
+  };
   // The principal's yes or no on a personal-data ask, per thread (#2312): approve/deny write
   // it, band review reads it. A yes on a strongly linked thread learns the requester onto the outreach row.
   const disclosureDecisionsRepo = new DisclosureDecisionsRepo(pool);
@@ -2739,7 +2765,7 @@ async function main(): Promise<void> {
   // the subscriber and sweep below. Wiring the lookup while those are off would let a
   // pending row block that agent in that conversation with nothing left to resolve it.
   const lateDeliveryConfig = resolveLateDeliveryConfig(yamlConfig.delegate);
-  const executionLayer = new ExecutionLayer(toolRegistry, logger, { bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, nylasCalendarClient, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, executiveProfileService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, booksReader, budgetReader, budgetSheetReader, budgetProposer, budgetRuleAssistant, budgetCommenter, budgetSplitter, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
+  const executionLayer = new ExecutionLayer(toolRegistry, logger, { bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, nylasCalendarClient, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, executiveProfileService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, booksReader, budgetReader, budgetSheetReader, budgetProposer, budgetRuleAssistant, budgetCommenter, budgetSplitter, venturesAssistant, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
     findInFlight: (targetAgent: string, originConversationId: string) =>
       findInFlightPendingDelegation(pool, { targetAgent, originConversationId }),
     acquireRunning: (params: Parameters<typeof acquireRunningDelegation>[1]) =>

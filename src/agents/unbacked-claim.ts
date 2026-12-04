@@ -17,6 +17,9 @@ const BUDGET_CLAIMS: RegExp[] = [
   // A split of a transaction across categories (ADR-095).
   /\bI(?:['’]ve| have)? (?:now |just |already |also )?split\b[^.!?]*\b(?:transactions?|purchases?|payments?|charges?)\b/i,
   /\b(?:transactions?|purchases?|payments?|charges?|it) (?:has|have|is|was|were) (?:now |already )?(?:been )?split\b/i,
+  // The projects specialist (ADR-096): that it acted, or that a card of proposed rocks, goals or issues is there.
+  /\b(?:projects? (?:specialist|agent|assistant)|project manager) (?:(?:has|have|had|will|just|already|now)\b|is (?:now )?\w+ing\b)/i,
+  /\b(?:a|an|the) (?:(?:new|updated|revised) )?(?:goals?|rocks?|issues?|to-?dos?|measurables?|plan|projects?)(?: and (?:goals?|rocks?|issues?|to-?dos?|tasks?))? (?:proposal )?card\b/i,
 ];
 
 /** First-person, specialist or passive statements that work was handed on or done. */
