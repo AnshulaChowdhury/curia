@@ -9,8 +9,8 @@ type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
 export type NodeKind = 'company' | 'group' | 'business' | 'personal';
 export const KIND_LABEL: Record<NodeKind, string> = { company: 'Company', group: 'Group', business: 'Business', personal: 'Personal project' };
 
-/** A personal project (ADR-098) keeps only these tabs: no vision, rocks or meetings, and no files. */
-export const PERSONAL_TABS = ['scorecard', 'issues', 'todos'] as const;
+/** A personal project (ADR-098) keeps only these tabs: no vision, rocks or meetings. */
+export const PERSONAL_TABS = ['scorecard', 'issues', 'todos', 'files'] as const;
 export const isPersonal = (n: Pick<VentureNode, 'kind'> | null | undefined): boolean => n?.kind === 'personal';
 
 export interface VentureNode {

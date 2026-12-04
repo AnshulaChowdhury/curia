@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // A personal project as the owner meets it (ADR-098): made without a parent or fiscal year, listed with what it keeps,
-// opened on its scorecard, and shown only its Scorecard, Issues and To-dos tabs.
+// opened on its scorecard, and shown only its Scorecard, Issues, To-dos and Files tabs.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -41,14 +41,14 @@ async function show(element: ReactElement) {
 const tabs = () => [...host.querySelectorAll('a.ven-tab')].map(a => a.textContent);
 
 describe('a personal project', () => {
-  it('shows only its Scorecard, Issues and To-dos tabs', async () => {
+  it('shows only its Scorecard, Issues, To-dos and Files tabs', async () => {
     await show(<ProjectsShell active="scorecard" nodeId="me" client={{ loadNodes }}><p>the scorecard</p></ProjectsShell>);
-    expect(tabs()).toEqual(['Businesses', 'Data', 'Scorecard', 'To-dos', 'Issues']);
+    expect(tabs()).toEqual(['Businesses', 'Data', 'Scorecard', 'To-dos', 'Issues', 'Files']);
     expect(host.textContent).toContain('the scorecard');
   });
 
   it('says so on a tab it does not keep, instead of showing it', async () => {
-    for (const active of ['vision', 'rocks', 'meeting', 'files'] as ProjectsTab[]) {
+    for (const active of ['vision', 'rocks', 'meeting'] as ProjectsTab[]) {
       await show(<ProjectsShell active={active} nodeId="me" client={{ loadNodes }}><p>the {active} page</p></ProjectsShell>);
       expect(host.textContent).toContain('Not part of a personal project');
       expect(host.textContent).not.toContain(`the ${active} page`);
@@ -69,7 +69,7 @@ describe('a personal project', () => {
     const link = [...host.querySelectorAll<HTMLAnchorElement>('a.ven-node-name')].find(a => a.textContent === 'Fitness')!;
     expect(link.getAttribute('href')).toBe('/projects/me/scorecard');
     expect(link.closest('li')!.textContent).toContain('Personal project');
-    expect(link.closest('li')!.textContent).toContain('Scorecard, issues and to-dos');
+    expect(link.closest('li')!.textContent).toContain('Scorecard, issues, to-dos and files');
   });
 
   it('is made with no parent and no fiscal year to choose', async () => {
@@ -82,6 +82,7 @@ describe('a personal project', () => {
     expect(host.querySelector('select[id$="-parent"]')).toBeNull();
     expect(host.querySelector('select[id$="-fy"]')).toBeNull();
     expect(host.textContent).toContain('A personal project stands on its own');
+    expect(host.textContent).toContain('a scorecard, issues, to-dos and files');
     const name = host.querySelector<HTMLInputElement>('input[id$="-name"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Reading');

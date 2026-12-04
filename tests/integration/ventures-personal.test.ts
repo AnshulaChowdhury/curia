@@ -1,4 +1,4 @@
-// A personal project, against real Postgres (ADR-098): it keeps a weekly scorecard, issues and to-dos, and nothing else
+// A personal project, against real Postgres (ADR-098): it keeps a weekly scorecard, issues, to-dos and files, and nothing else
 // of a business's plan; it stands on its own; a business becomes one only while nothing would be hidden; and the
 // Project Manager proposes nothing for it that it does not keep. Skips without DATABASE_URL.
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -14,6 +14,7 @@ import { IssueStore } from '../../src/ventures/issue-store.js';
 import { ScorecardStore } from '../../src/ventures/scorecard-store.js';
 import { MeetingStore } from '../../src/ventures/meeting-store.js';
 import { VentureProposalStore } from '../../src/ventures/assistant/proposal-store.js';
+import { VentureFileStore } from '../../src/ventures/file-store.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
@@ -53,7 +54,7 @@ describeIf('projects: a personal project', () => {
   beforeEach(wipe);
   afterAll(async () => { await wipe(); await pool.end(); });
 
-  it('keeps a scorecard, issues and to-dos', async () => {
+  it('keeps a scorecard, issues, to-dos and files', async () => {
     const me = await nodes.create({ name: 'Me-Fitness', kind: 'personal' });
     expect(me.kind).toBe('personal');
     await scorecards.createMeasurable(me.id, { name: 'Runs', unit: 'count', owner: 'owner', target: 3 });
@@ -62,12 +63,15 @@ describeIf('projects: a personal project', () => {
     expect((await scorecards.scorecard(me.id)).rows.map(r => r.name)).toEqual(['Runs']);
     expect((await issues.list(me.id)).map(i => i.title)).toEqual(['Knee hurts after long runs']);
     expect((await traction.todos(me.id)).map(t => t.title)).toEqual(['Book a physio']);
+    const files = new VentureFileStore(pool);
+    await files.upload(me.id, 'training-plan.md', 'other', Buffer.from('# Week 1\nThree easy runs'));
+    expect((await files.list(me.id)).map(f => f.filename)).toEqual(['training-plan.md']);
   });
 
   it('refuses a vision, goals, rocks and meetings, saying what it keeps', async () => {
     const me = await nodes.create({ name: 'Me-Refuse', kind: 'personal' });
     const quarter = (await traction.traction(me.id)).quarter.start;
-    await expect(vision.saveDraft(me.id, { coreFocus: { purpose: 'x' } }, null)).rejects.toThrow(/A personal project has no vision: it keeps a scorecard, issues and to-dos/);
+    await expect(vision.saveDraft(me.id, { coreFocus: { purpose: 'x' } }, null)).rejects.toThrow(/A personal project has no vision: it keeps a scorecard, issues, to-dos and files/);
     await expect(traction.createGoal(me.id, { title: 'g', owner: 'owner', targetDate: '2027-12-31' })).rejects.toThrow(/no goals/);
     await expect(traction.createRock(me.id, { title: 'r', owner: 'owner', quarterStart: quarter })).rejects.toThrow(/no rocks/);
     await expect(meetings.start(me.id)).rejects.toThrow(/no meetings/);

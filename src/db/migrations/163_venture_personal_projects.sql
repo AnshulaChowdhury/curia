@@ -1,7 +1,7 @@
 -- Up Migration
--- A personal project (ADR-098): a project that is not a business. It keeps only a weekly scorecard, issues and to-dos (no
--- vision, goals, rocks or meetings), and it stands on its own: it has no parent and holds no other projects. The stores
--- enforce what it keeps; this widens the kinds a node can be.
+-- A personal project (ADR-098): a project that is not a business. It keeps only a weekly scorecard, issues, to-dos and
+-- files (no vision, goals, rocks or meetings), and it stands on its own: it has no parent and holds no other projects.
+-- The stores enforce what it keeps; this widens the kinds a node can be.
 ALTER TABLE venture_nodes DROP CONSTRAINT venture_nodes_kind_check;
 ALTER TABLE venture_nodes ADD CONSTRAINT venture_nodes_kind_check CHECK (kind IN ('company', 'group', 'business', 'personal'));
 -- A personal project is never placed under another node.

@@ -46,7 +46,7 @@ export function ProjectsShell({ active, nodeId, children, client = ventureClient
   const [theme, setTheme] = useTheme();
   const personal = useNodeKind(nodeId, client) === 'personal';
   const tabs = NODE_TABS.filter(t => !personal || keptByPersonal(t.tab));
-  // A personal project keeps a scorecard, issues and to-dos (ADR-098); any other tab of it says so rather than show nothing.
+  // A personal project keeps a scorecard, issues, to-dos and files (ADR-098); any other tab of it says so rather than show nothing.
   const outside = personal && nodeId !== undefined && active !== 'overview' && active !== 'data' && !keptByPersonal(active);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -81,7 +81,7 @@ export function ProjectsShell({ active, nodeId, children, client = ventureClient
                   ? (
                     <div className="dash-card" role="status">
                       <h2 className="dash-card-title">Not part of a personal project</h2>
-                      <p className="dash-card-quiet">A personal project keeps a scorecard, issues and to-dos. Change it to a business on the Businesses tab to plan a vision, rocks and meetings.</p>
+                      <p className="dash-card-quiet">A personal project keeps a scorecard, issues, to-dos and files. Change it to a business on the Businesses tab to plan a vision, rocks and meetings.</p>
                     </div>
                   )
                   : <div key={version}>{children}</div>)}

@@ -9,10 +9,10 @@ export interface LockedNode { id: string; name: string; kind: string; fiscal_yea
 /** The parts of a business's plan a personal project does not keep (ADR-098). */
 export type BusinessPart = 'vision' | 'goals' | 'rocks' | 'meetings';
 
-/** Refuses a part of the plan a personal project does not keep. It keeps a scorecard, issues and to-dos. */
+/** Refuses a part of the plan a personal project does not keep. It keeps a scorecard, issues, to-dos and files. */
 export function refusePersonal(kind: string, part: BusinessPart | undefined): void {
   if (part && kind === 'personal') {
-    throw new VentureError(`A personal project has no ${part}: it keeps a scorecard, issues and to-dos. Change it to a business to plan ${part === 'vision' ? 'a vision' : part}.`);
+    throw new VentureError(`A personal project has no ${part}: it keeps a scorecard, issues, to-dos and files. Change it to a business to plan ${part === 'vision' ? 'a vision' : part}.`);
   }
 }
 

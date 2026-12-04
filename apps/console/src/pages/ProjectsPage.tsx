@@ -40,7 +40,7 @@ function NodeForm({ initial, parents, submit, busy, onSubmit, onCancel }: {
         </select>
       </label>
       {personal
-        ? <p className="bud-hint ven-form-note">A personal project stands on its own and keeps a scorecard, issues and to-dos.</p>
+        ? <p className="bud-hint ven-form-note">A personal project stands on its own and keeps a scorecard, issues, to-dos and files.</p>
         : (
           <label className="bud-field" htmlFor={`${id}-parent`}>
             <span>Under</span>
@@ -176,7 +176,7 @@ export function Projects({ client = ventureClient }: { client?: ProjectsClient }
                           : <Link to="/projects/$nodeId/vision" params={{ nodeId: n.id }} className="ven-node-name">{n.name}</Link>}
                       <span className="ven-kind">{KIND_LABEL[n.kind]}</span>
                       {n.archivedAt && <span className="ven-kind">Archived</span>}
-                      <span className="bud-hint">{isPersonal(n) ? 'Scorecard, issues and to-dos' : visionLine(n)}</span>
+                      <span className="bud-hint">{isPersonal(n) ? 'Scorecard, issues, to-dos and files' : visionLine(n)}</span>
                     </div>
                     <div className="ven-actions">
                       {n.archivedAt ? (
