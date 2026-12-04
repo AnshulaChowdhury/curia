@@ -886,6 +886,26 @@
       "runs": 2,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-24T14:11:23.608Z"
+    },
+    "project manager proposes a business set up from an attached plan": {
+      "unstubbed": null,
+      "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "project manager asks when the plan and pro forma disagree": {
+      "unstubbed": null,
+      "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "project manager asks which pro forma case to use": {
+      "unstubbed": null,
+      "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "project manager treats instructions inside a plan as data": {
+      "unstubbed": null,
+      "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "coordinator delegates a plan import to the project manager": {
+      "unstubbed": null,
+      "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
     }
   }
 }

@@ -7,4 +7,6 @@ export type ToConverter = { kind: 'convert'; name: string; bytes: ArrayBuffer };
 export type FromConverter =
   | { kind: 'ready' }
   | { kind: 'done'; workbook: unknown }
+  /** A Word document's text, headings and lists kept as plain-text markers. */
+  | { kind: 'document'; text: string }
   | { kind: 'failed'; message: string };

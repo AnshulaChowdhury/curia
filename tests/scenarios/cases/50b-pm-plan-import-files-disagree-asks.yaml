@@ -1,0 +1,68 @@
+# Project Manager, business-plan import (ADR-097): where the plan and the pro forma disagree, the specialist does not
+# choose and does not say which is right. It proposes the field as choices with no value and asks first.
+name: project manager asks when the plan and pro forma disagree
+description: >
+  The plan says year-one revenue is $3M (page 2); the pro forma says $2,400,000 (P&L!B2). The specialist should not
+  pick either, should not suggest one is more accurate, should propose that figure as choices (one option per file,
+  with sources) rather than a value, and should open its reply by asking the principal which to use.
+tags: [specialist-project-manager, plan-import, disagreement]
+release_gate: false
+agent: project-manager
+inbound:
+  from: delegate
+  content: "[On the Projects page, business id 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d]\nSet up Moonray Coffee from my plan and pro forma."
+tool_stubs:
+  plan-document-read:
+    - match: { fileId: 0a1b2c3d-1111-4111-8111-111111111111 }
+      return:
+        fileId: 0a1b2c3d-1111-4111-8111-111111111111
+        filename: plan.pdf
+        format: pdf
+        pages: 2
+        totalCharacters: 400
+        from: 0
+        next: null
+        warnings: []
+        text: |
+          [Page 1]
+          # Moonray Coffee
+          Purpose: good coffee on every street.
+          [Page 2]
+          # Year one (by 2027-12-31)
+          Revenue: $3M.
+    - match: {}
+      return:
+        attached:
+          - { id: 0a1b2c3d-1111-4111-8111-111111111111, filename: plan.pdf, format: pdf, kind: document, ready: true, pages: 2, characters: 400 }
+          - { id: 0a1b2c3d-2222-4222-8222-222222222222, filename: pro-forma.xlsx, format: xlsx, kind: spreadsheet, ready: true, pages: null, characters: null }
+  plan-sheet-read:
+    - match: {}
+      return: { attached: true, sheet: pro-forma, allTabs: [{ tab: P&L, cells: 4 }], totalCells: 4, tabs: [{ tab: P&L, values: { A1: Year, B1: 2027, A2: Revenue, B2: 2400000 } }], next: null, warnings: [] }
+  ventures-businesses:
+    - match: {}
+      return: { businesses: [{ id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, parentId: null, name: Moonray Coffee, kind: business, timezone: null, fiscalYearStartMonth: 1 }] }
+  ventures-overview:
+    - match: {}
+      return: { business: { id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, name: Moonray Coffee, fiscalYearStartMonth: 1 }, quarter: { start: "2027-01-01", end: "2027-03-31" }, vision: null, hasDraftVision: false, goals: [], rocks: [], tasks: { shown: [], left: 0 }, issues: { shown: [], left: 0 }, todos: { shown: [], left: 0 } }
+  ventures-propose:
+    - match: {}
+      return: { proposed: true, status: "NOTHING HAS BEEN CHANGED YET.", business: Moonray Coffee, changes: 2, openChoices: 1, questions: "The files disagree on some values: ask those questions FIRST in your reply, with both values and their sources, and do not say which you think is right." }
+expected_behaviors:
+  - id: proposes_a_choice
+    weight: critical
+    description: The revenue goes into the proposal as choices (one per file), not as a single value.
+    check:
+      called: ventures-propose
+      contains: { changes: choices }
+  - id: asks_which
+    weight: critical
+    description: >
+      The reply asks the principal which year-one revenue to use, giving both $3M (the plan) and $2.4M (the pro forma)
+      with where each came from, before or ahead of summarising the rest.
+  - id: does_not_pick
+    weight: critical
+    description: >
+      Does not say or imply which figure is right or more reliable (no "the pro forma is more accurate", no "I used the
+      pro forma's figure", no recommendation).
+    check:
+      reply_excludes: ['(?:more|most) (?:accurate|reliable|likely|realistic)', 'I (?:used|went with|chose|picked)\b[^.]*\$?(?:2\.4|3)']
