@@ -80,6 +80,8 @@ export interface BudgetPlanForAgent {
 }
 
 export interface BudgetTransactionForAgent {
+  /** The transaction's id, to name it in a proposed split. */
+  id: string;
   date: string;
   account: string;
   payee: string;
@@ -90,6 +92,8 @@ export interface BudgetTransactionForAgent {
   categorisedBy: 'rule' | 'agent_guess' | 'you' | null;
   /** Given when the owner labelled it a transfer between their accounts. */
   transfer?: string;
+  /** Given when the owner split it across categories (ADR-093): category is then null, and each part counts in its own. */
+  split?: Array<{ category: string | null; amount: number; note?: string }>;
 }
 
 /** Net worth today for some account labels, and income less expenses for the same category labels. */
@@ -271,10 +275,11 @@ export class BudgetReader {
     const names = new Map(categories.map(c => [c.id, c.archived ? `${c.name} (archived)` : c.name]));
     return {
       transactions: rows.map((t: BudgetTransaction) => ({
-        date: t.date, account: t.account, payee: t.payee, description: t.description, amount: dollars(t.amountCents),
+        id: t.id, date: t.date, account: t.account, payee: t.payee, description: t.description, amount: dollars(t.amountCents),
         category: t.categoryId ? (names.get(t.categoryId) ?? null) : null, categorisedBy: t.source,
         // Money moved between the owner's accounts: not spending or income.
         ...(t.transfer ? { transfer: `${t.amountCents < 0 ? 'to' : 'from'} ${t.transfer.account ?? 'outside these accounts'}` } : {}),
+        ...(t.split ? { split: t.split.map(p => ({ category: names.get(p.categoryId) ?? null, amount: dollars(p.amountCents), ...(p.note ? { note: p.note } : {}) })) } : {}),
       })),
       ...(chosen && totals ? {
         labelFilter: { labels: chosen.names, by },

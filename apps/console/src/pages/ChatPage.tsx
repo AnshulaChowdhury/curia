@@ -18,6 +18,8 @@ import { useRuleProposal } from './chat/useRuleProposal.js';
 import { RuleProposalCard } from './chat/RuleProposalCard.js';
 import { useCommentProposal } from './chat/useCommentProposal.js';
 import { CommentProposalCard } from './chat/CommentProposalCard.js';
+import { useSplitProposal } from './chat/useSplitProposal.js';
+import { SplitProposalCard } from './chat/SplitProposalCard.js';
 
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
@@ -34,10 +36,12 @@ export default function ChatPage() {
   const changes = useBudgetProposal(conversationId, work !== null);
   const rules = useRuleProposal(conversationId, work !== null);
   const notes = useCommentProposal(conversationId, work !== null, undefined, changes.proposal?.id);
+  const splits = useSplitProposal(conversationId, work !== null);
   // "yes" while one proposal is on screen approves it here, without going through the assistant. With more on screen it
   // would be a guess which was meant, so the assistant gets it.
   const say = (text: string) => {
-    const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : [])];
+    const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : []),
+      ...(splits.proposal ? [splits.apply] : [])];
     if (waiting.length === 1 && isApproval(text)) void waiting[0]!(); else send(text);
   };
 
@@ -75,6 +79,8 @@ export default function ChatPage() {
                   onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
                 <CommentProposalCard categories={notes.categories} onCategory={notes.recategorise} proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy} blocked={notes.blocked}
                   onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
+                <SplitProposalCard proposal={splits.proposal} outcome={splits.outcome} error={splits.error} busy={splits.busy}
+                  onApply={() => void splits.apply()} onDiscard={() => void splits.discard()} onDismiss={splits.dismiss} />
                 <SheetBar sheet={attachment.sheet} ready={framing} open={sheetOpen} busy={attachment.busy} error={attachment.error}
                   hint={askedToAttach} onToggle={() => setSheetOpen(o => !o)} onDetach={() => void attachment.detach()} />
                 <ChatComposer disabled={sending} onSend={say}

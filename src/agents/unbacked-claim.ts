@@ -10,10 +10,13 @@
  */
 const BUDGET_CLAIMS: RegExp[] = [
   /\bbudget (?:specialist|agent|assistant) (?:(?:has|have|had|will|just|already|now)\b|is (?:now )?\w+ing\b)/i,
-  /\b(?:a|an|the) (?:(?:new|updated|revised) )?(?:budget|proposal|comment|rule)s?(?: (?:change|comment|rule))? card\b/i,
+  /\b(?:a|an|the) (?:(?:new|updated|revised) )?(?:budget|proposal|comment|rule|split)s?(?: (?:change|comment|rule|split))? card\b/i,
   /\bpress(?:ing)? [“"'*]*Apply\b/i,
   /\b(?:budget|categor(?:y|ies)) (?:has|have) (?:now |already )?been (?:updated|added|created|saved|proposed|changed|set)\b/i,
   /\bI(?:['’]ve| have)? (?:now |just |already |also )?(?:updated|added|saved|created|proposed|set)\b[^.!?]*\b(?:budget|categor(?:y|ies))\b/i,
+  // A split of a transaction across categories (ADR-095).
+  /\bI(?:['’]ve| have)? (?:now |just |already |also )?split\b[^.!?]*\b(?:transactions?|purchases?|payments?|charges?)\b/i,
+  /\b(?:transactions?|purchases?|payments?|charges?|it) (?:has|have|is|was|were) (?:now |already )?(?:been )?split\b/i,
 ];
 
 /** First-person, specialist or passive statements that work was handed on or done. */

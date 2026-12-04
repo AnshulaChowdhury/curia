@@ -18,6 +18,7 @@ const chat = vi.hoisted(() => ({
   comments: vi.fn(async (): Promise<unknown> => null), addComments: vi.fn(async () => ({ added: 1 })),
   setCategory: vi.fn(async (): Promise<unknown> => ({ proposal: null, projection: null })),
   moveComment: vi.fn(async (): Promise<unknown> => ({ proposal: null, categories: [] })),
+  splits: vi.fn(async (): Promise<unknown> => null), applySplits: vi.fn(async () => ({ split: 1 })), discardSplits: vi.fn(async () => {}),
 }));
 vi.mock('./useChatSession.js', () => ({
   useChatSession: () => ({ messages: [], sending: false, work: chat.work, hasMore: false, loadingHistory: false, send: chat.send, loadMore: async () => {}, conversationId: 'chat-1', ready: true, ensureConversationId: () => 'chat-1' }),
@@ -38,6 +39,11 @@ vi.mock('./comment-proposal-client.js', async original => ({
   },
 }));
 
+vi.mock('./split-proposal-client.js', async original => ({
+  ...(await original<typeof import('./split-proposal-client.js')>()),
+  splitProposalClient: { pending: chat.splits, apply: chat.applySplits, discard: chat.discardSplits },
+}));
+
 const plan = (rent: number | null): BudgetPlan => ({
   months: ['2031-03', '2031-04'],
   categories: [{ categoryId: 'r', name: 'Rent', kind: 'expense', amounts: [{ cents: rent, own: true }, { cents: 100, own: true }] }],
@@ -45,7 +51,7 @@ const plan = (rent: number | null): BudgetPlan => ({
 const proposal: Proposal = { id: 'p', expiresAt: '', rows: [{ action: 'update', name: 'Rent', kind: 'expense', previousKind: 'expense', amounts: [{ month: '2031-03', cents: 250000, was: 200000 }] }] };
 
 let root: Root | null = null;
-beforeEach(() => { vi.clearAllMocks(); chat.comments.mockImplementation(async () => null); chat.rules.mockImplementation(async () => null); window.matchMedia = ((query: string) => ({ matches: query === '(min-width: 1200px)' })) as never; chat.work = null; chat.budget.mockImplementation(async () => ({ proposal, projection: null })); });
+beforeEach(() => { vi.clearAllMocks(); chat.comments.mockImplementation(async () => null); chat.rules.mockImplementation(async () => null); chat.splits.mockImplementation(async () => null); window.matchMedia = ((query: string) => ({ matches: query === '(min-width: 1200px)' })) as never; chat.work = null; chat.budget.mockImplementation(async () => ({ proposal, projection: null })); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; });
 
 async function show(over: { rent?: number | null; saving?: boolean } = {}) {
@@ -166,6 +172,36 @@ describe('BudgetsAssistant', () => {
     expect(chat.addComments).toHaveBeenCalledWith('n', 'chat-1');
     expect(onChanged).toHaveBeenCalled();
     expect(host.textContent).toContain('Added 1 comment.');
+  });
+
+  it('shows proposed splits in the panel, splits on "yes", then has the budget read again', async () => {
+    chat.budget.mockImplementation(async () => ({ proposal: null, projection: null }));
+    chat.splits.mockImplementation(async () => ({ id: 's', expiresAt: '', changes: [{
+      transactionId: 't', date: '2031-03-02', account: 'Invented Visa', payee: 'Invented Big Store', amountCents: -9000,
+      parts: [{ categoryId: 'r', category: 'Groceries', amountCents: -6000, note: 'weekly shop' }, { categoryId: 'h', category: 'Home', amountCents: -3000, note: '' }],
+    }] }));
+    const { say, host, onChanged } = await show();
+    const card = host.querySelector('aside [aria-labelledby="split-proposal-h"]')!;
+    expect(card.textContent).toContain('Proposed split: 1 transaction');
+    expect(card.querySelector('.bud-txsplit-parts')!.textContent).toBe('Groceries-$60.00weekly shopHome-$30.00');
+    expect(chat.applySplits).not.toHaveBeenCalled();
+    await say('yes');
+    expect(chat.applySplits).toHaveBeenCalledWith('s', 'chat-1');
+    expect(onChanged).toHaveBeenCalled();
+    expect(host.textContent).toContain('Split 1 transaction.');
+  });
+
+  it('discards proposed splits, and says why applying was refused', async () => {
+    chat.budget.mockImplementation(async () => ({ proposal: null, projection: null }));
+    const waiting = { id: 's', expiresAt: '', changes: [{ transactionId: 't', date: '2031-03-02', account: 'A', payee: 'P', amountCents: -100,
+      parts: [{ categoryId: 'r', category: 'Rent', amountCents: -50, note: '' }, { categoryId: 'h', category: 'Home', amountCents: -50, note: '' }] }] };
+    chat.splits.mockImplementation(async () => waiting);
+    chat.applySplits.mockImplementationOnce(async () => { throw new Error('"Home" has changed since this was proposed, so nothing was split. Ask for a new proposal.'); });
+    const { click, host } = await show();
+    await click('Apply');
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('"Home" has changed');
+    await click('Discard');
+    expect(chat.discardSplits).toHaveBeenCalledWith('s', 'chat-1');
   });
 
   it('on a phone, says changes wait and shows them when the assistant is opened', async () => {

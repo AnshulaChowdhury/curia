@@ -146,7 +146,9 @@ import { SheetStore } from '../../budget/sheet-store.js';
 import { budgetProposalRoutes } from './routes/budget-proposals.js';
 import { budgetRuleProposalRoutes } from './routes/budget-rule-proposals.js';
 import { budgetCommentRoutes } from './routes/budget-comments.js';
+import { budgetSplitProposalRoutes } from './routes/budget-split-proposals.js';
 import { CommentStore } from '../../budget/comment-store.js';
+import { SplitProposalStore } from '../../budget/split-proposals.js';
 import { RuleProposalStore } from '../../budget/rule-proposals.js';
 import { ProposalStore } from '../../budget/proposal-store.js';
 import { NetWorthProjector } from '../../budget/projection.js';
@@ -926,6 +928,7 @@ export class HttpAdapter implements Channel {
       await this.app.register(budgetSheetsRoutes, { logger, sheets: new SheetStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetRuleProposalRoutes, { logger, proposals: new RuleProposalStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetCommentRoutes, { logger, comments: new CommentStore(pool), webAppBootstrapSecret, sessions });
+      await this.app.register(budgetSplitProposalRoutes, { logger, splits: new SplitProposalStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetProposalRoutes, { logger, proposals: new ProposalStore(pool), projector, webAppBootstrapSecret, sessions });
       if (this.config.budgetBanks) {
         await this.app.register(budgetBanksRoutes, { logger, ...this.config.budgetBanks, webAppBootstrapSecret, sessions });

@@ -19,6 +19,7 @@ const NAMED: Record<string, [string, string]> = {
   'budget-sheet-read': ['Reading your spreadsheet', 'Read your spreadsheet'],
   'budget-propose': ['Preparing proposed changes', 'Prepared proposed changes'],
   'budget-comment-propose': ['Preparing proposed comments', 'Prepared proposed comments'],
+  'budget-split-propose': ['Preparing proposed splits', 'Prepared proposed splits'],
   'email-send': ['Sending an email', 'Sent an email'],
   'email-reply': ['Replying to an email', 'Replied to an email'],
 };
