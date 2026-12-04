@@ -76,6 +76,9 @@ describe('claimsUnbackedBudgetWork', () => {
       'Press Apply to save it.',
       'Your Pets category has been updated.',
       "I've added a comment to your budget.",
+      "I've split the Costco transaction between Groceries and Household.",
+      'The purchase has been split across two categories.',
+      'There is a split card waiting for you.',
     ]) expect(claimsUnbackedBudgetWork(reply), reply).toBe(true);
   });
   it('leaves answers, questions, offers, denials and other work alone', () => {
@@ -88,6 +91,9 @@ describe('claimsUnbackedBudgetWork', () => {
       "I've sent the email to the plumber.",
       'Your Pets category is budgeted at $100 a month.',
       'Bring a business card to the meeting.',
+      "I've added up your transactions for March.",
+      'Shall I propose splitting that transaction?',
+      'We split the bill at dinner.',
     ]) expect(claimsUnbackedBudgetWork(reply), reply).toBe(false);
   });
 });

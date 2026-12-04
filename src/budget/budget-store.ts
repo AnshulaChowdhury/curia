@@ -274,7 +274,7 @@ const CATEGORY_COLUMNS = `id, name, kind, monthly_cents, rollover, sort_order, a
   (SELECT count(DISTINCT a.transaction_id) FROM budget_allocations a WHERE a.category_id = budget_categories.id)::text AS transactions`;
 
 /** The database check that a split's parts add up, as the caller's error (another writer changed it meanwhile). */
-const splitConflict = (err: unknown): unknown =>
+export const splitConflict = (err: unknown): unknown =>
   (err as { constraint?: string }).constraint === 'budget_split_total' ? new BudgetError('The parts of the split no longer add up: reload and try again', 'conflict') : err;
 
 /** The parts of a split as the caller gave them: 2 to MAX_SPLIT_PARTS, each a category, whole non-zero cents and a note. */
@@ -291,8 +291,38 @@ function splitParts(input: unknown): SplitPart[] {
   });
 }
 
+/**
+ * Splits one transaction into these parts, inside the caller's database transaction: the parts replace whatever category
+ * or split it had, and a transfer stops being one. Refused unless every category is open and appears once, and the
+ * parts are each of the transaction's sign and add up to it exactly. The database checks again at commit.
+ */
+export async function writeSplit(db: Queryable, id: string, parts: SplitPart[]): Promise<void> {
+  const ids = [...new Set(parts.map(p => p.categoryId))];
+  if (ids.length !== parts.length) throw new BudgetError('Each category can appear only once in a split');
+  // Shared locks: none of them can be archived before this commits.
+  const open = await db.query<{ id: string }>('SELECT id FROM budget_categories WHERE id = ANY($1::uuid[]) AND archived_at IS NULL FOR SHARE', [ids]);
+  if (open.rowCount !== ids.length) throw new BudgetError('No such category', 'not_found');
+  const found = await db.query<{ amount_cents: number }>('SELECT amount_cents FROM budget_transactions WHERE id = $1 FOR UPDATE', [id]);
+  const amount = found.rows[0]?.amount_cents;
+  if (amount === undefined) throw new BudgetError('No such transaction', 'not_found');
+  if (amount === 0) throw new BudgetError('A transaction of zero cannot be split');
+  if (parts.some(p => Math.sign(p.amountCents) !== Math.sign(amount))) {
+    throw new BudgetError(amount < 0 ? 'Every part of money out is money out' : 'Every part of money in is money in');
+  }
+  const total = parts.reduce((n, p) => n + p.amountCents, 0);
+  if (total !== amount) throw new BudgetError(`The parts add up to ${total} cents, not the transaction's ${amount}`);
+  await removeTransfers(db, [id]);
+  await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1', [id]);
+  await db.query(`UPDATE budget_transactions SET split = true, category_id = NULL, source = 'you', rule_id = NULL, confidence = NULL WHERE id = $1`, [id]);
+  await db.query(
+    `INSERT INTO budget_transaction_splits (transaction_id, position, category_id, amount_cents, note)
+     SELECT $1, p.position - 1, p.category_id, p.amount_cents, p.note
+     FROM unnest($2::uuid[], $3::int[], $4::text[]) WITH ORDINALITY AS p (category_id, amount_cents, note, position)`,
+    [id, parts.map(p => p.categoryId), parts.map(p => p.amountCents), parts.map(p => p.note)]);
+}
+
 /** The database trigger refusing a new assignment to an archived category, as the caller's error. */
-const archivedConflict = (err: unknown): unknown =>
+export const archivedConflict = (err: unknown): unknown =>
   (err as { constraint?: string }).constraint === 'budget_category_archived' ? new BudgetError('That category is archived', 'conflict') : err;
 /** `count` months starting at `from`. */
 export function monthsFrom(from: string, count: number): string[] {
@@ -626,30 +656,9 @@ export class BudgetStore {
    */
   async split(id: string, input: unknown): Promise<BudgetTransaction> {
     const parts = splitParts(input);
-    const ids = [...new Set(parts.map(p => p.categoryId))];
-    if (ids.length !== parts.length) throw new BudgetError('Each category can appear only once in a split');
-    const open = await this.pool.query<{ id: string }>('SELECT id FROM budget_categories WHERE id = ANY($1::uuid[]) AND archived_at IS NULL', [ids]);
-    if (open.rowCount !== ids.length) throw new BudgetError('No such category', 'not_found');
     try {
       return await this.inTransaction(async db => {
-        const found = await db.query<{ amount_cents: number }>('SELECT amount_cents FROM budget_transactions WHERE id = $1 FOR UPDATE', [id]);
-        const amount = found.rows[0]?.amount_cents;
-        if (amount === undefined) throw new BudgetError('No such transaction', 'not_found');
-        if (amount === 0) throw new BudgetError('A transaction of zero cannot be split');
-        if (parts.some(p => Math.sign(p.amountCents) !== Math.sign(amount))) {
-          throw new BudgetError(amount < 0 ? 'Every part of money out is money out' : 'Every part of money in is money in');
-        }
-        const total = parts.reduce((n, p) => n + p.amountCents, 0);
-        if (total !== amount) throw new BudgetError(`The parts add up to ${total} cents, not the transaction's ${amount}`);
-        await removeTransfers(db, [id]);
-        await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1', [id]);
-        await db.query(
-          `UPDATE budget_transactions SET split = true, category_id = NULL, source = 'you', rule_id = NULL, confidence = NULL WHERE id = $1`, [id]);
-        await db.query(
-          `INSERT INTO budget_transaction_splits (transaction_id, position, category_id, amount_cents, note)
-           SELECT $1, p.position - 1, p.category_id, p.amount_cents, p.note
-           FROM unnest($2::uuid[], $3::int[], $4::text[]) WITH ORDINALITY AS p (category_id, amount_cents, note, position)`,
-          [id, parts.map(p => p.categoryId), parts.map(p => p.amountCents), parts.map(p => p.note)]);
+        await writeSplit(db, id, parts);
         return this.oneTransaction(db, id);
       });
     } catch (err) {

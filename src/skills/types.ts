@@ -297,6 +297,8 @@ export interface ToolContext {
   budgetRuleAssistant?: import('../budget/rule-proposals.js').BudgetRuleAssistant;
   /** Budget comments: propose them only; the owner approves (ADR-078) — for skills declaring 'budgetCommenter'. */
   budgetCommenter?: import('../budget/comment-store.js').BudgetCommenter;
+  /** Transaction splits: propose them only; the owner approves (ADR-095) — for skills declaring 'budgetSplitter'. */
+  budgetSplitter?: import('../budget/split-proposals.js').BudgetSplitter;
   /** Budget proposals — available to skills declaring 'budgetProposer' in capabilities.
    *  Writes a proposal of category changes for the owner to approve (ADR-067). It cannot apply one or change a budget. */
   budgetProposer?: import('../budget/proposal-store.js').BudgetProposer;

@@ -8,6 +8,7 @@ import { ProposalStore } from '../../src/budget/proposal-store.js';
 import { BudgetCategoriser } from '../../src/budget/categoriser.js';
 import { RuleProposalStore } from '../../src/budget/rule-proposals.js';
 import { TransferStore } from '../../src/budget/transfer-store.js';
+import { SplitProposalStore } from '../../src/budget/split-proposals.js';
 import type { Logger } from '../../src/logger.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
 
@@ -31,6 +32,7 @@ describeIf('budget store', () => {
     await pool.query(`DELETE FROM budget_rules`);
     await pool.query(`DELETE FROM budget_labels WHERE name ILIKE 'T-S%'`);
     await pool.query(`DELETE FROM budget_rule_proposals WHERE conversation_id LIKE 't-rulep%'`);
+    await pool.query(`DELETE FROM budget_split_proposals WHERE conversation_id LIKE 't-splitp%'`);
   };
   beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL });
@@ -917,5 +919,90 @@ describeIf('budget store', () => {
     expect(await store.unsplit(again)).toMatchObject({ split: null, categoryId: null, source: null });
     await expect(store.unsplit(again)).rejects.toMatchObject({ kind: 'conflict' });
     expect((await store.summary('2031-03')).needsYou.uncategorised).toBe(2);
+  });
+
+  // -- splits the assistant proposes and the owner applies (ADR-095) --------------------------------------------
+
+  describe('split proposals', () => {
+    const CHAT = 't-splitp-1';
+    const proposals = () => new SplitProposalStore(pool);
+
+    it('proposes splits in dollars by category name without splitting anything, then applies all of them', async () => {
+      const food = await store.createCategory({ name: 'T-Food' });
+      const home = await store.createCategory({ name: 'T-Home' });
+      const shop = await put('T-Chequing', '2031-03-02', -9000, 'Zzsp Big Store', { categoryId: food.id });
+      const refund = await put('T-Chequing', '2031-03-04', 1500, 'Zzsp Refund');
+      const made = await proposals().propose(CHAT, [
+        { transactionId: shop, parts: [{ category: 't-food', amount: 60, note: ' weekly shop ' }, { category: 'T-Home', amount: 30 }] },
+        { transactionId: refund, parts: [{ category: 'T-Food', amount: 10 }, { category: 'T-Home', amount: 5.0 }] },
+      ]);
+      expect(made.changes).toEqual([
+        { transactionId: shop, date: '2031-03-02', account: 'T-Chequing', payee: 'Zzsp Big Store', amountCents: -9000, parts: [
+          { categoryId: food.id, category: 'T-Food', amountCents: -6000, note: 'weekly shop' }, { categoryId: home.id, category: 'T-Home', amountCents: -3000, note: '' }] },
+        { transactionId: refund, date: '2031-03-04', account: 'T-Chequing', payee: 'Zzsp Refund', amountCents: 1500, parts: [
+          { categoryId: food.id, category: 'T-Food', amountCents: 1000, note: '' }, { categoryId: home.id, category: 'T-Home', amountCents: 500, note: '' }] },
+      ]);
+      // Nothing is split until the owner applies it.
+      expect(await rowOf(shop)).toMatchObject({ categoryId: food.id, split: null });
+      expect((await proposals().pending(CHAT))!.id).toBe(made.id);
+      expect(await proposals().pending('t-splitp-other')).toBeNull();
+
+      await expect(proposals().apply(made.id, 't-splitp-other')).rejects.toMatchObject({ kind: 'conflict' });
+      expect(await proposals().apply(made.id, CHAT)).toEqual({ split: 2 });
+      expect((await rowOf(shop)).split).toEqual([{ categoryId: food.id, amountCents: -6000, note: 'weekly shop' }, { categoryId: home.id, amountCents: -3000, note: '' }]);
+      expect((await rowOf(refund)).split).toHaveLength(2);
+      expect(await proposals().pending(CHAT)).toBeNull();
+      await expect(proposals().apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    });
+
+    it('refuses a split that does not add up, mixes signs, names nothing real or repeats itself', async () => {
+      const food = await store.createCategory({ name: 'T-Food' });
+      await store.createCategory({ name: 'T-Home' });
+      const shop = await put('T-Chequing', '2031-03-02', -9000, 'Zzsp Big Store', { categoryId: food.id });
+      const moved = await put('T-Chequing', '2031-03-03', -500, 'Zzsp Moved');
+      await transfers().label(moved, { account: null });
+      const parts = (a: number, b: number) => [{ category: 'T-Food', amount: a }, { category: 'T-Home', amount: b }];
+      for (const [input, message] of [
+        [[], 'at least one'],
+        [[{ transactionId: 'nope', parts: parts(60, 30) }], 'transaction id'],
+        [[{ transactionId: '11111111-1111-4111-8111-111111111111', parts: parts(60, 30) }], 'no transaction'],
+        [[{ transactionId: shop, parts: parts(60, 20) }], 'add up to -$80.00, not its -$90.00'],
+        [[{ transactionId: shop, parts: [{ category: 'T-Food', amount: -100 }, { category: 'T-Home', amount: 10 }] }], 'same way'],
+        [[{ transactionId: shop, parts: [{ category: 'T-Nowhere', amount: 60 }, { category: 'T-Home', amount: 30 }] }], 'no open category'],
+        [[{ transactionId: shop, parts: [{ category: 'T-Food', amount: 45 }, { category: 't-food', amount: 45 }] }], 'only once'],
+        [[{ transactionId: shop, parts: parts(60.001, 29.999) }], 'dollars and cents'],
+        [[{ transactionId: shop, parts: [{ category: 'T-Food', amount: 90 }] }], 'between 2 and'],
+        [[{ transactionId: shop, parts: parts(60, 30) }, { transactionId: shop, parts: parts(60, 30) }], 'once in a proposal'],
+        [[{ transactionId: moved, parts: parts(3, 2) }], 'transfer'],
+      ] as const) await expect(proposals().propose(CHAT, input), message).rejects.toThrow(message);
+      expect(await proposals().pending(CHAT)).toBeNull();
+    });
+
+    it('splits nothing when the card no longer matches the budget, and keeps one proposal per chat', async () => {
+      const food = await store.createCategory({ name: 'T-Food' });
+      const home = await store.createCategory({ name: 'T-Home' });
+      const shop = await put('T-Chequing', '2031-03-02', -9000, 'Zzsp Big Store', { categoryId: food.id });
+      const other = await put('T-Chequing', '2031-03-05', -1000, 'Zzsp Other');
+      const input = [
+        { transactionId: other, parts: [{ category: 'T-Food', amount: 5 }, { category: 'T-Home', amount: 5 }] },
+        { transactionId: shop, parts: [{ category: 'T-Food', amount: 60 }, { category: 'T-Home', amount: 30 }] },
+      ];
+      const first = await proposals().propose(CHAT, input);
+      const made = await proposals().propose(CHAT, input);
+      await expect(proposals().apply(first.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });   // replaced
+
+      await store.updateCategory(home.id, { name: 'T-House' });
+      await expect(proposals().apply(made.id, CHAT)).rejects.toThrow('"T-Home" has changed');
+      // The first transaction of the two was not split either: all or none.
+      expect(await rowOf(other)).toMatchObject({ split: null });
+      await store.updateCategory(home.id, { name: 'T-Home' });
+      await store.archiveCategory(home.id);
+      await expect(proposals().apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+      expect(await rowOf(shop)).toMatchObject({ categoryId: food.id, split: null });
+
+      await proposals().discard(made.id, CHAT);
+      expect(await proposals().pending(CHAT)).toBeNull();
+      await expect(proposals().discard(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    });
   });
 });

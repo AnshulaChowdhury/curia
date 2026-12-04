@@ -21,5 +21,7 @@ Approved 2026-12-04. Decision record: [ADR-093](../adr/093-a-split-transaction-c
    one report line per part in a company-expense category; `expense_report_lines` keyed by transaction and part
    category (migration 158). Leaving off stays per transaction. Submitted reports unchanged, part lines flagged when
    the split changes.
-4. **Assistant** — `budget-transactions` and `budget-summary` show parts; the specialist proposes a split on a card the
-   owner applies, as for other budget proposals (ADR-067).
+4. **Assistant** ([ADR-095](../adr/095-the-assistant-proposes-transaction-splits-and-the-owner-applies-them.md)) —
+   the specialist's transactions carry ids and parts; `budget-split-propose` stores a proposal (migration 159) shown on
+   a card in the web chat and applied, all or none, only by the owner (Apply or "yes"). budget-summary already counted
+   parts through `budget_allocations` (PR 1).

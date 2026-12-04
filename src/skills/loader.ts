@@ -48,7 +48,7 @@ export const VALID_CAPABILITIES: ReadonlySet<string> = new Set([
   'actionLogRepo', 'approvalDelivery', 'auditLogRepo', 'executionLayer', 'confidencePipeline', 'tempFileStore',
   'infraLlm', 'outboundContext', 'taskRepo', 'workingDocs', 'secretCapture', 'secretResolver',
   'userSecretIndex',
-  'diagnosticsRepo', 'booksReader', 'budgetReader', 'budgetSheetReader', 'budgetProposer', 'budgetRuleAssistant', 'budgetCommenter', 'sensitivityClassifier', 'verification', 'taskOutreach', 'disclosureDecisions',
+  'diagnosticsRepo', 'booksReader', 'budgetReader', 'budgetSheetReader', 'budgetProposer', 'budgetRuleAssistant', 'budgetCommenter', 'budgetSplitter', 'sensitivityClassifier', 'verification', 'taskOutreach', 'disclosureDecisions',
   'voiceSessions',
 ]);
 

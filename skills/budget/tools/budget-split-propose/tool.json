@@ -1,0 +1,24 @@
+{
+  "name": "budget-split-propose",
+  "description": "Show the owner proposed splits of transactions across categories, as a card in the web chat they asked from. CHANGES NOTHING: the owner must reply \"yes\" or press Apply on the card. Replaces any split proposal still waiting in that chat, so send every split in one call. Name each transaction by the `id` budget-transactions or budget-needs-review returned, and give its parts: an open category from budget-plan, an amount in dollars as a positive number, and an optional short note. Each category once per transaction; the parts must add up exactly to the transaction's amount. A transfer cannot be split. Splitting replaces the transaction's category.",
+  "version": "0.1.0",
+  "sensitivity": "normal",
+  "action_risk": "low",
+  "inputs": {
+    "splits": "object[] (1-20, each { transactionId: the transaction's id, parts: 2-20 of { category: an open category name, amount: dollars, positive, note?: up to 200 characters } })"
+  },
+  "outputs": {
+    "proposed": "boolean",
+    "status": "string",
+    "transactions": "number"
+  },
+  "permissions": [],
+  "secrets": [],
+  "timeout": 30000,
+  "capabilities": [
+    "budgetSplitter"
+  ],
+  "allowed_callers": [
+    "budget"
+  ]
+}

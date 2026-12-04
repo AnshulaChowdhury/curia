@@ -13,6 +13,8 @@ import { useRuleProposal } from './useRuleProposal.js';
 import { RuleProposalCard } from './RuleProposalCard.js';
 import { useCommentProposal } from './useCommentProposal.js';
 import { CommentProposalCard } from './CommentProposalCard.js';
+import { useSplitProposal } from './useSplitProposal.js';
+import { SplitProposalCard } from './SplitProposalCard.js';
 
 export const RULES_REQUEST = 'Look at my budget transactions that no categorisation rule covers and propose rules for them.';
 
@@ -99,6 +101,7 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   const changes = useBudgetProposal(conversationId, work !== null, onChanged);
   const rules = useRuleProposal(conversationId, work !== null, onChanged);
   const notes = useCommentProposal(conversationId, work !== null, onChanged, changes.proposal?.id);
+  const splits = useSplitProposal(conversationId, work !== null, onChanged);
 
   // A proposal is compared with the budget as it stands now, not as last read.
   const proposed = changes.proposal?.id;
@@ -112,11 +115,12 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
   const waits = stale ?? (saving ? 'Your last edit is still saving.' : null);
   const say = (text: string) => approveOrSend(text, [
     ...(changes.proposal && !waits ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : []),
+    ...(splits.proposal ? [splits.apply] : []),
   ], send);
 
   // What there is to show: a card that waits, or the word on one just decided.
-  const shown = [changes, rules, notes].some(c => c.proposal || c.outcome || c.error);
-  const waiting = [changes, rules, notes].some(c => c.proposal);
+  const shown = [changes, rules, notes, splits].some(c => c.proposal || c.outcome || c.error);
+  const waiting = [changes, rules, notes, splits].some(c => c.proposal);
 
   return (
     <div className={`bud-rules-split${panel.open ? '' : ' is-closed'}`}>
@@ -140,6 +144,8 @@ export function BudgetsAssistant({ plan, saving, onChanged, children }: {
                   onApply={() => void rules.apply()} onDiscard={() => void rules.discard()} onDismiss={rules.dismiss} />
                 <CommentProposalCard categories={notes.categories} onCategory={notes.recategorise} proposal={notes.proposal} outcome={notes.outcome} error={notes.error} busy={notes.busy} blocked={notes.blocked}
                   onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
+                <SplitProposalCard proposal={splits.proposal} outcome={splits.outcome} error={splits.error} busy={splits.busy}
+                  onApply={() => void splits.apply()} onDiscard={() => void splits.discard()} onDismiss={splits.dismiss} />
               </>
             ) : undefined} />
         </aside>

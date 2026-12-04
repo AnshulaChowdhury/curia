@@ -67,6 +67,18 @@ describe('BudgetReader', () => {
     expect(store.listTransactions).not.toHaveBeenCalled();
   });
 
+  it('gives each transaction its id, and a split one its parts in dollars', async () => {
+    const { reader, store } = build();
+    store.listCategories.mockResolvedValue([CAT, { ...CAT, id: 'c2', name: 'Household' }]);
+    store.listTransactions.mockResolvedValue([{ ...TXN, categoryId: null, source: 'you',
+      split: [{ categoryId: 'c1', amountCents: -1000, note: 'food' }, { categoryId: 'c2', amountCents: -234, note: '' }] }]);
+    expect((await reader.transactions({ month: '2031-03' })).transactions[0]).toMatchObject({
+      id: 't1', category: null, categorisedBy: 'you', split: [{ category: 'Groceries', amount: -10, note: 'food' }, { category: 'Household', amount: -2.34 }],
+    });
+    store.listTransactions.mockResolvedValue([TXN]);
+    expect((await reader.transactions({ month: '2031-03' })).transactions[0]).not.toHaveProperty('split');
+  });
+
   it('names an archived category as archived', async () => {
     const { reader, store } = build();
     store.listCategories.mockResolvedValue([{ ...CAT, archived: true }]);
