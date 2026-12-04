@@ -69,6 +69,13 @@ const side = (r: Row): TransferSide => ({ id: r.id, account: r.account, date: r.
  * whose category has since been archived is left uncategorised. Returns how many changed.
  */
 export async function removeTransfers(db: Queryable, ids: string[]): Promise<number> {
+  // Those that were split before: their parts come back, unless a category of theirs has since been archived.
+  const wasSplit = await db.query<{ id: string; parts: Array<{ category_id: string; amount_cents: number; note: string }> }>(
+    `SELECT x.id, x.before_transfer -> 'parts' AS parts FROM budget_transactions x
+     WHERE x.transfer AND (x.id = ANY($1::uuid[]) OR x.transfer_peer_id = ANY($1::uuid[])) AND x.before_transfer ? 'parts'
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(x.before_transfer -> 'parts') p
+                       LEFT JOIN budget_categories c ON c.id = (p ->> 'category_id')::uuid AND c.archived_at IS NULL WHERE c.id IS NULL)`,
+    [ids]);
   const done = await db.query(
     `UPDATE budget_transactions t SET transfer = false, transfer_account = NULL, transfer_peer_id = NULL, before_transfer = NULL,
        category_id = s.category,
@@ -79,6 +86,14 @@ export async function removeTransfers(db: Queryable, ids: string[]): Promise<num
            LEFT JOIN budget_categories c ON c.id = (x.before_transfer ->> 'category_id')::uuid AND c.archived_at IS NULL
            WHERE x.transfer AND (x.id = ANY($1::uuid[]) OR x.transfer_peer_id = ANY($1::uuid[]))) s
      WHERE t.id = s.id`, [ids]);
+  for (const t of wasSplit.rows) {
+    await db.query(`UPDATE budget_transactions SET split = true, source = 'you' WHERE id = $1`, [t.id]);
+    await db.query(
+      `INSERT INTO budget_transaction_splits (transaction_id, position, category_id, amount_cents, note)
+       SELECT $1, p.position - 1, p.category_id, p.amount_cents, p.note
+       FROM unnest($2::uuid[], $3::int[], $4::text[]) WITH ORDINALITY AS p (category_id, amount_cents, note, position)`,
+      [t.id, t.parts.map(p => p.category_id), t.parts.map(p => p.amount_cents), t.parts.map(p => p.note)]);
+  }
   return done.rowCount ?? 0;
 }
 
@@ -203,10 +218,16 @@ export class TransferStore {
   private async mark(db: Queryable, id: string, account: string | null, peerId: string | null): Promise<void> {
     await db.query(
       `UPDATE budget_transactions SET
-         before_transfer = CASE WHEN transfer THEN before_transfer WHEN category_id IS NULL THEN NULL
+         before_transfer = CASE WHEN transfer THEN before_transfer
+           WHEN split THEN jsonb_build_object('parts', (SELECT jsonb_agg(jsonb_build_object('category_id', s.category_id,
+             'amount_cents', s.amount_cents, 'note', s.note) ORDER BY s.position) FROM budget_transaction_splits s WHERE s.transaction_id = $1))
+           WHEN category_id IS NULL THEN NULL
            ELSE jsonb_build_object('category_id', category_id, 'source', source, 'rule_id', rule_id, 'confidence', confidence) END,
-         transfer = true, transfer_account = $2, transfer_peer_id = $3, category_id = NULL, source = NULL, rule_id = NULL, confidence = NULL
+         transfer = true, transfer_account = $2, transfer_peer_id = $3, category_id = NULL, source = NULL, rule_id = NULL, confidence = NULL,
+         split = false
        WHERE id = $1`, [id, account, peerId]);
+    // A split's parts are kept in before_transfer, and come back if the label is taken off.
+    await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1', [id]);
   }
 
   // -- suggestions -----------------------------------------------------------------------------------------------
@@ -329,7 +350,7 @@ export class TransferStore {
            SELECT s.category_id, m.month, -m.cents FROM moves m JOIN budget_savings_accounts s ON s.account = m.from_account
            UNION ALL
            SELECT t.category_id, to_char(t.txn_date, 'YYYY-MM'), -t.amount_cents
-           FROM budget_transactions t JOIN budget_categories c ON c.id = t.category_id AND c.kind = 'savings'
+           FROM budget_allocations t JOIN budget_categories c ON c.id = t.category_id AND c.kind = 'savings'
            WHERE t.amount_cents < 0 AND t.txn_date >= $1::date AND t.txn_date < ($2::date + interval '1 month')
              AND NOT EXISTS (SELECT 1 FROM budget_savings_accounts s WHERE s.account = t.account AND s.category_id = t.category_id)
          ) all_moves GROUP BY category_id, month`, [`${first}-01`, `${month}-01`]),

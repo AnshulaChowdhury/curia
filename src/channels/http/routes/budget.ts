@@ -17,6 +17,8 @@
 //   POST   /api/budget/transactions/suggest         — ask the AI for categories now; they arrive as guesses to approve
 //   PATCH  /api/budget/transactions/:id             — set or clear one transaction's category; with remember: true,
 //                                                     the choice also becomes a rule for its merchant
+//   PUT    /api/budget/transactions/:id/split       — {parts: [{categoryId, amountCents, note?}]}: split it across categories
+//   DELETE /api/budget/transactions/:id/split       — end the split; it waits for a category again
 //   POST   /api/budget/transactions/approve         — {items: [{id, categoryId, remember}]}: approve several at once
 //   POST   /api/budget/transactions/bulk-categorise — set or clear the category of up to 500 transactions
 //   GET    /api/budget/rules, PUT /api/budget/rules — the categorisation rules, one YAML document; saving applies them
@@ -37,7 +39,7 @@ import { ImportError, parseBankFile } from '../../../budget/import-parser.js';
 
 export interface BudgetRouteOptions {
   logger: Logger;
-  store: Pick<BudgetStore, 'listCategories' | 'createCategory' | 'updateCategory' | 'deleteCategory' | 'archiveCategory' | 'setMonthAmount' | 'setMonthAmounts' | 'plan' | 'planAll' | 'summary' | 'trend' | 'listTransactions' | 'categorise' | 'approve' | 'getRules' | 'putRules' | 'addTransactions'>;
+  store: Pick<BudgetStore, 'listCategories' | 'createCategory' | 'updateCategory' | 'deleteCategory' | 'archiveCategory' | 'setMonthAmount' | 'setMonthAmounts' | 'plan' | 'planAll' | 'summary' | 'trend' | 'listTransactions' | 'categorise' | 'split' | 'unsplit' | 'approve' | 'getRules' | 'putRules' | 'addTransactions'>;
   /** Asks a model for the categories no rule gives: in the background after an import, and when the owner asks. */
   categoriser?: Pick<BudgetCategoriser, 'request' | 'suggest'>;
   /** Net worth month by month under the budget as it stands, shown beneath the whole-budget grid. */
@@ -208,6 +210,24 @@ export async function budgetRoutes(app: FastifyInstance, options: BudgetRouteOpt
         return noStore(reply).send({ ok: true, ...(await store.approve([{ id: request.params.id, categoryId, remember: true }])) });
       }
       return noStore(reply).send({ ok: true, updated: await store.categorise([request.params.id], categoryId) });
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.put<{ Params: { id: string }; Body: Body }>('/api/budget/transactions/:id/split', RATE, async (request, reply) => {
+    if (!owner(request, reply) || !goodId(reply, request.params.id)) return reply;
+    try {
+      return noStore(reply).send({ ok: true, transaction: await store.split(request.params.id, request.body?.['parts']) });
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/budget/transactions/:id/split', RATE, async (request, reply) => {
+    if (!owner(request, reply) || !goodId(reply, request.params.id)) return reply;
+    try {
+      return noStore(reply).send({ ok: true, transaction: await store.unsplit(request.params.id) });
     } catch (err) {
       return fail(reply, err);
     }

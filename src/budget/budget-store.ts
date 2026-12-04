@@ -9,6 +9,7 @@ import type { DbPool } from '../db/connection.js';
 import { MAX_RULES_BYTES, RulesError, directionOf, isGenericMerchant, matchRule, merchantKey, parseRules, ruleLabel, withPayeeRule } from './rules.js';
 import { applyRules, loadRules, lockRules, openCategoryIds, readRulesText, renameCategoryInRules, writeRulesText, type Queryable } from './rule-store.js';
 import { removeTransfers } from './transfer-store.js';
+import { isUuid } from '../util/uuid.js';
 
 export { MAX_RULES_BYTES } from './rules.js';
 
@@ -70,7 +71,19 @@ export interface BudgetTransaction {
   remember: boolean;
   /** Set when labelled a transfer: the other account (null: outside Curia) and the other side, where stored. */
   transfer: { account: string | null; peerId: string | null } | null;
+  /** Set when the owner split it across categories (categoryId is then null): the parts, in order, adding up to it. */
+  split: SplitPart[] | null;
 }
+
+/** One category's part of a split transaction. Same sign as the transaction, never zero. */
+export interface SplitPart {
+  categoryId: string;
+  amountCents: number;
+  note: string;
+}
+
+/** The most parts one transaction can be split into. */
+export const MAX_SPLIT_PARTS = 20;
 
 export interface NewTransaction {
   account: string;
@@ -161,17 +174,34 @@ const COUNTED = counted('budget_transactions');
 /** Transactions that carry no label of one kind: their account has none, or their category (if any) has none. */
 const UNLABELLED = {
   account: 'NOT EXISTS (SELECT 1 FROM budget_account_labels n WHERE n.account = budget_transactions.account)',
-  category: 'NOT EXISTS (SELECT 1 FROM budget_categories c WHERE c.id = budget_transactions.category_id AND c.label_id IS NOT NULL)',
+  // A split one is unlabelled while any of its parts is.
+  category: `CASE WHEN budget_transactions.split THEN EXISTS (SELECT 1 FROM budget_transaction_splits s JOIN budget_categories c
+      ON c.id = s.category_id WHERE s.transaction_id = budget_transactions.id AND c.label_id IS NULL)
+    ELSE NOT EXISTS (SELECT 1 FROM budget_categories c WHERE c.id = budget_transactions.category_id AND c.label_id IS NOT NULL) END`,
 } as const;
 
-function transactionWhere(filter: TransactionFilter): { where: string[]; args: unknown[] } {
+/**
+ * The conditions a filter puts on budget_transactions, and the amount each matching row adds to a total: the whole
+ * transaction, or for a split one filtered by category, only its parts in those categories.
+ */
+function transactionWhere(filter: TransactionFilter): { where: string[]; args: unknown[]; cents: string } {
   const where: string[] = [];
   const args: unknown[] = [];
+  const inCategory = (cond: (col: string) => string): string =>
+    `(${cond('budget_transactions.category_id')} OR (budget_transactions.split AND EXISTS (SELECT 1 FROM budget_transaction_splits s
+       WHERE s.transaction_id = budget_transactions.id AND ${cond('s.category_id')})))`;
   if (filter.month) {
     const { start, end } = monthBounds(filter.month);
     args.push(start, end); where.push(`txn_date >= $${args.length - 1} AND txn_date < $${args.length}`);
   }
-  if (filter.categoryId) { args.push(filter.categoryId); where.push(`category_id = $${args.length}`); }
+  // The parts of a split transaction a category filter matches: those conditions on s.category_id.
+  const partConds: string[] = [];
+  if (filter.categoryId) {
+    args.push(filter.categoryId);
+    const n = args.length;
+    where.push(inCategory(col => `${col} = $${n}`));
+    partConds.push(`s.category_id = $${n}`);
+  }
   if (filter.account) { args.push(filter.account); where.push(`account = $${args.length}`); }
   if (filter.needsReview) where.push(`(source IS NULL OR source = 'agent_guess') AND ${COUNTED}`);
   if (filter.accountLabelIds) {
@@ -180,9 +210,15 @@ function transactionWhere(filter: TransactionFilter): { where: string[]; args: u
   }
   if (filter.categoryLabelIds) {
     args.push(filter.categoryLabelIds);
-    where.push(`category_id IN (SELECT c.id FROM budget_categories c WHERE c.label_id = ANY($${args.length}::uuid[]))`);
+    const n = args.length;
+    const labelled = (col: string): string => `${col} IN (SELECT c.id FROM budget_categories c WHERE c.label_id = ANY($${n}::uuid[]))`;
+    where.push(inCategory(labelled));
+    partConds.push(labelled('s.category_id'));
   }
-  return { where, args };
+  const cents = partConds.length === 0 ? 'amount_cents'
+    : `CASE WHEN split THEN (SELECT COALESCE(sum(s.amount_cents), 0) FROM budget_transaction_splits s
+         WHERE s.transaction_id = budget_transactions.id AND ${partConds.join(' AND ')}) ELSE amount_cents END`;
+  return { where, args, cents };
 }
 const clause = (where: string[]): string => (where.length ? `WHERE ${where.join(' AND ')}` : '');
 
@@ -226,7 +262,7 @@ interface CategoryRow { id: string; name: string; kind: CategoryKind; monthly_ce
 interface TxnRow {
   id: string; account: string; txn_date: string; payee: string; description: string; amount_cents: number;
   category_id: string | null; source: CategorisedBy | null; rule_id: string | null; confidence: string | null;
-  transfer: boolean; transfer_account: string | null; transfer_peer_id: string | null;
+  transfer: boolean; transfer_account: string | null; transfer_peer_id: string | null; split: boolean;
 }
 
 const toCategory = (r: CategoryRow): BudgetCategory => ({
@@ -235,7 +271,25 @@ const toCategory = (r: CategoryRow): BudgetCategory => ({
 });
 /** Every column toCategory reads, for a RETURNING clause on budget_categories. */
 const CATEGORY_COLUMNS = `id, name, kind, monthly_cents, rollover, sort_order, archived_at, label_id,
-  (SELECT count(*) FROM budget_transactions t WHERE t.category_id = budget_categories.id)::text AS transactions`;
+  (SELECT count(DISTINCT a.transaction_id) FROM budget_allocations a WHERE a.category_id = budget_categories.id)::text AS transactions`;
+
+/** The database check that a split's parts add up, as the caller's error (another writer changed it meanwhile). */
+const splitConflict = (err: unknown): unknown =>
+  (err as { constraint?: string }).constraint === 'budget_split_total' ? new BudgetError('The parts of the split no longer add up: reload and try again', 'conflict') : err;
+
+/** The parts of a split as the caller gave them: 2 to MAX_SPLIT_PARTS, each a category, whole non-zero cents and a note. */
+function splitParts(input: unknown): SplitPart[] {
+  if (!Array.isArray(input) || input.length < 2 || input.length > MAX_SPLIT_PARTS) {
+    throw new BudgetError(`A split needs between 2 and ${MAX_SPLIT_PARTS} parts`);
+  }
+  return input.map((raw: unknown) => {
+    const p = (raw ?? {}) as { categoryId?: unknown; amountCents?: unknown; note?: unknown };
+    if (!isUuid(p.categoryId)) throw new BudgetError('Each part needs a category');
+    if (!isInt(p.amountCents) || p.amountCents === 0) throw new BudgetError('Each part needs a whole number of cents, not zero');
+    if (p.note !== undefined && typeof p.note !== 'string') throw new BudgetError('A note is text');
+    return { categoryId: p.categoryId, amountCents: p.amountCents, note: text(p.note, 200) };
+  });
+}
 
 /** The database trigger refusing a new assignment to an archived category, as the caller's error. */
 const archivedConflict = (err: unknown): unknown =>
@@ -271,9 +325,11 @@ const toTxn = (r: TxnRow): BudgetTransaction => ({
   categoryId: r.category_id, source: r.source, ruleId: r.rule_id, confidence: r.confidence === null ? null : Number(r.confidence),
   remember: !isGenericMerchant(merchantKey(r.payee || r.description)),
   transfer: r.transfer ? { account: r.transfer_account, peerId: r.transfer_peer_id } : null,
+  // Filled in by withParts.
+  split: r.split ? [] : null,
 });
 const TXN_COLUMNS = `id, account, to_char(txn_date, 'YYYY-MM-DD') AS txn_date, payee, description, amount_cents, category_id, source, rule_id, confidence,
-  transfer, transfer_account, transfer_peer_id`;
+  transfer, transfer_account, transfer_peer_id, split`;
 
 export class BudgetStore {
   constructor(private readonly pool: DbPool) {}
@@ -352,7 +408,8 @@ export class BudgetStore {
     const used = new BudgetError('This category has transactions. Archive it instead.', 'conflict');
     try {
       const done = await this.pool.query(
-        `DELETE FROM budget_categories c WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM budget_transactions t WHERE t.category_id = c.id)`,
+        `DELETE FROM budget_categories c WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM budget_transactions t WHERE t.category_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM budget_transaction_splits s WHERE s.category_id = c.id)`,
         [id],
       );
       if (done.rowCount) return;
@@ -503,7 +560,23 @@ export class BudgetStore {
        ORDER BY txn_date DESC, created_at DESC LIMIT $${args.length}`,
       args,
     );
-    return rows.map(toTxn);
+    return this.withParts(this.pool, rows.map(toTxn));
+  }
+
+  /** Fills in the parts of the split ones among these transactions. */
+  private async withParts(db: Queryable, txns: BudgetTransaction[]): Promise<BudgetTransaction[]> {
+    const ids = txns.filter(t => t.split).map(t => t.id);
+    if (ids.length === 0) return txns;
+    const { rows } = await db.query<{ transaction_id: string; category_id: string; amount_cents: number; note: string }>(
+      `SELECT transaction_id, category_id, amount_cents, note FROM budget_transaction_splits
+       WHERE transaction_id = ANY($1::uuid[]) ORDER BY transaction_id, position`, [ids]);
+    const parts = new Map<string, SplitPart[]>();
+    for (const r of rows) {
+      const list = parts.get(r.transaction_id) ?? [];
+      list.push({ categoryId: r.category_id, amountCents: r.amount_cents, note: r.note });
+      parts.set(r.transaction_id, list);
+    }
+    return txns.map(t => (t.split ? { ...t, split: parts.get(t.id) ?? [] } : t));
   }
 
   /**
@@ -511,12 +584,13 @@ export class BudgetStore {
    * for a missing label. Transfers are listed but not added up.
    */
   async totalTransactions(filter: TransactionFilter, labelBy: 'account' | 'category'): Promise<TransactionTotals & { unlabelled: number }> {
-    const { where, args } = transactionWhere(filter);
+    const { where, args, cents } = transactionWhere(filter);
     const other = transactionWhere({ ...filter, accountLabelIds: undefined, categoryLabelIds: undefined });
+    // A split part has its transaction's sign, so the direction is the transaction's.
     const [matched, unlabelled] = await Promise.all([
       this.pool.query<{ n: string; out: string; in: string }>(
-        `SELECT count(*)::text AS n, COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out,
-                COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS in
+        `SELECT count(*)::text AS n, COALESCE(-SUM(${cents}) FILTER (WHERE amount_cents < 0), 0)::text AS out,
+                COALESCE(SUM(${cents}) FILTER (WHERE amount_cents > 0), 0)::text AS in
          FROM budget_transactions ${clause([...where, COUNTED])}`, args),
       this.pool.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM budget_transactions ${clause([...other.where, UNLABELLED[labelBy], COUNTED])}`, other.args),
@@ -534,14 +608,73 @@ export class BudgetStore {
     }
     return this.inTransaction(async db => {
       await removeTransfers(db, ids);
+      // One category for the whole transaction ends a split.
+      await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = ANY($1::uuid[])', [ids]);
       const res = await db.query(
         `UPDATE budget_transactions SET category_id = $2::uuid, source = CASE WHEN $2::uuid IS NULL THEN NULL ELSE 'you' END,
-           rule_id = NULL, confidence = NULL WHERE id = ANY($1::uuid[])`,
+           rule_id = NULL, confidence = NULL, split = false WHERE id = ANY($1::uuid[])`,
         [ids, categoryId],
       );
       if (res.rowCount === 0) throw new BudgetError('No such transaction', 'not_found');
       return res.rowCount ?? 0;
     });
+  }
+
+  /**
+   * The owner splits a transaction across categories: the parts replace whatever category or split it had, and a
+   * transfer stops being one. The parts must add up to the transaction exactly, each of its sign.
+   */
+  async split(id: string, input: unknown): Promise<BudgetTransaction> {
+    const parts = splitParts(input);
+    const ids = [...new Set(parts.map(p => p.categoryId))];
+    if (ids.length !== parts.length) throw new BudgetError('Each category can appear only once in a split');
+    const open = await this.pool.query<{ id: string }>('SELECT id FROM budget_categories WHERE id = ANY($1::uuid[]) AND archived_at IS NULL', [ids]);
+    if (open.rowCount !== ids.length) throw new BudgetError('No such category', 'not_found');
+    try {
+      return await this.inTransaction(async db => {
+        const found = await db.query<{ amount_cents: number }>('SELECT amount_cents FROM budget_transactions WHERE id = $1 FOR UPDATE', [id]);
+        const amount = found.rows[0]?.amount_cents;
+        if (amount === undefined) throw new BudgetError('No such transaction', 'not_found');
+        if (amount === 0) throw new BudgetError('A transaction of zero cannot be split');
+        if (parts.some(p => Math.sign(p.amountCents) !== Math.sign(amount))) {
+          throw new BudgetError(amount < 0 ? 'Every part of money out is money out' : 'Every part of money in is money in');
+        }
+        const total = parts.reduce((n, p) => n + p.amountCents, 0);
+        if (total !== amount) throw new BudgetError(`The parts add up to ${total} cents, not the transaction's ${amount}`);
+        await removeTransfers(db, [id]);
+        await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1', [id]);
+        await db.query(
+          `UPDATE budget_transactions SET split = true, category_id = NULL, source = 'you', rule_id = NULL, confidence = NULL WHERE id = $1`, [id]);
+        await db.query(
+          `INSERT INTO budget_transaction_splits (transaction_id, position, category_id, amount_cents, note)
+           SELECT $1, p.position - 1, p.category_id, p.amount_cents, p.note
+           FROM unnest($2::uuid[], $3::int[], $4::text[]) WITH ORDINALITY AS p (category_id, amount_cents, note, position)`,
+          [id, parts.map(p => p.categoryId), parts.map(p => p.amountCents), parts.map(p => p.note)]);
+        return this.oneTransaction(db, id);
+      });
+    } catch (err) {
+      throw splitConflict(archivedConflict(err));
+    }
+  }
+
+  /** Ends a split: the transaction goes back to waiting for a category. */
+  async unsplit(id: string): Promise<BudgetTransaction> {
+    return this.inTransaction(async db => {
+      const done = await db.query(
+        `UPDATE budget_transactions SET split = false, source = NULL WHERE id = $1 AND split`, [id]);
+      if (done.rowCount === 0) {
+        const there = await db.query('SELECT 1 FROM budget_transactions WHERE id = $1', [id]);
+        throw there.rowCount ? new BudgetError('That transaction is not split', 'conflict') : new BudgetError('No such transaction', 'not_found');
+      }
+      await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = $1', [id]);
+      return this.oneTransaction(db, id);
+    });
+  }
+
+  private async oneTransaction(db: Queryable, id: string): Promise<BudgetTransaction> {
+    const { rows } = await db.query<TxnRow>(`SELECT ${TXN_COLUMNS} FROM budget_transactions WHERE id = $1`, [id]);
+    if (!rows[0]) throw new BudgetError('No such transaction', 'not_found');
+    return (await this.withParts(db, [toTxn(rows[0])]))[0]!;
   }
 
   // -- the summary every screen reads ----------------------------------------------------------------------------
@@ -557,9 +690,9 @@ export class BudgetStore {
               COALESCE(-SUM(t.amount_cents) FILTER (WHERE t.amount_cents < 0), 0)::text AS spent
        FROM budget_categories c
        LEFT JOIN budget_month_amounts m ON m.category_id = c.id AND m.month = $3
-       LEFT JOIN budget_transactions t ON t.category_id = c.id AND t.txn_date >= $1 AND t.txn_date < $2 AND ${counted('t')}
+       LEFT JOIN budget_allocations t ON t.category_id = c.id AND t.txn_date >= $1 AND t.txn_date < $2 AND ${counted('t')}
        WHERE c.kind = 'expense'
-       GROUP BY c.id, m.cents HAVING c.archived_at IS NULL OR count(t.id) > 0
+       GROUP BY c.id, m.cents HAVING c.archived_at IS NULL OR count(t.transaction_id) > 0
        ORDER BY (c.archived_at IS NOT NULL), c.sort_order, lower(c.name)`,
       [start, end, month],
     );
@@ -594,20 +727,23 @@ export class BudgetStore {
   /** One month's money in and out by category. Transfers are left out, as everywhere the budget counts spending. */
   async monthActuals(month: string): Promise<MonthActuals> {
     const { start, end } = monthBounds(month);
-    const { rows } = await this.pool.query<{ category_id: string | null; n: string; loose: string; inn: string; out: string }>(
-      `SELECT category_id, count(*)::text AS n, count(*) FILTER (WHERE source IS NULL)::text AS loose,
-              COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS inn,
-              COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out
-       FROM budget_transactions WHERE txn_date >= $1 AND txn_date < $2 AND ${COUNTED} GROUP BY category_id`,
-      [start, end],
-    );
+    // By category from the allocations, so a split transaction counts in each of its categories; counted once from the
+    // transactions themselves.
+    const [byCategory, counts] = await Promise.all([
+      this.pool.query<{ category_id: string; inn: string; out: string }>(
+        `SELECT category_id, COALESCE(SUM(amount_cents) FILTER (WHERE amount_cents > 0), 0)::text AS inn,
+                COALESCE(-SUM(amount_cents) FILTER (WHERE amount_cents < 0), 0)::text AS out
+         FROM budget_allocations a WHERE category_id IS NOT NULL AND txn_date >= $1 AND txn_date < $2 AND ${counted('a')}
+         GROUP BY category_id`,
+        [start, end]),
+      this.pool.query<{ n: string; loose: string }>(
+        `SELECT count(*)::text AS n, count(*) FILTER (WHERE source IS NULL)::text AS loose
+         FROM budget_transactions WHERE txn_date >= $1 AND txn_date < $2 AND ${COUNTED}`,
+        [start, end]),
+    ]);
     const categories: MonthActuals['categories'] = new Map();
-    for (const r of rows) if (r.category_id) categories.set(r.category_id, { inCents: Number(r.inn), outCents: Number(r.out) });
-    return {
-      month, categories,
-      transactions: rows.reduce((n, r) => n + Number(r.n), 0),
-      uncategorised: rows.reduce((n, r) => n + Number(r.loose), 0),
-    };
+    for (const r of byCategory.rows) categories.set(r.category_id, { inCents: Number(r.inn), outCents: Number(r.out) });
+    return { month, categories, transactions: Number(counts.rows[0]!.n), uncategorised: Number(counts.rows[0]!.loose) };
   }
 
   // -- money in and out over time ---------------------------------------------------------------------------------
@@ -687,11 +823,12 @@ export class BudgetStore {
       const merchants = new Set<string>();
       let notRemembered = 0;
       await removeTransfers(db, items.map(i => i.id));
+      await db.query('DELETE FROM budget_transaction_splits WHERE transaction_id = ANY($1::uuid[])', [items.map(i => i.id)]);
       for (const item of items) {
         const name = names.get(item.categoryId);
         if (name === undefined) throw new BudgetError('No such category', 'not_found');
         const done = await db.query<{ payee: string; description: string; amount_cents: number }>(
-          `UPDATE budget_transactions SET category_id = $2, source = 'you', rule_id = NULL, confidence = NULL WHERE id = $1
+          `UPDATE budget_transactions SET category_id = $2, source = 'you', rule_id = NULL, confidence = NULL, split = false WHERE id = $1
            RETURNING payee, description, amount_cents`, [item.id, item.categoryId]);
         const t = done.rows[0];
         if (!t) throw new BudgetError('No such transaction', 'not_found');

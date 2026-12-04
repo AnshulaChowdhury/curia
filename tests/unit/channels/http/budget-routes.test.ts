@@ -14,7 +14,7 @@ async function app(over: Record<string, unknown> = {}, projector?: { through: (l
   const store = {
     listCategories: vi.fn(async () => []), createCategory: vi.fn(async () => ({ id: ID })), updateCategory: vi.fn(async () => ({ id: ID })),
     deleteCategory: vi.fn(async () => undefined), setMonthAmount: vi.fn(async () => undefined), setMonthAmounts: vi.fn(async () => undefined), planAll: vi.fn(async () => ({ months: ['2031-03', '2031-04'], categories: [], truncated: false })), plan: vi.fn(async (from: string, months?: number) => ({ from, months })), archiveCategory: vi.fn(async () => ({ id: ID })), trend: vi.fn(async (asOf: string) => ({ asOf })), summary: vi.fn(async (month: string) => ({ month })), listTransactions: vi.fn(async () => []),
-    categorise: vi.fn(async () => 1), approve: vi.fn(async () => ({ updated: 1, alsoChanged: 2, notRemembered: 0 })), getRules: vi.fn(async () => ({ yaml: '', updatedAt: null })), putRules: vi.fn(async () => ({ updatedAt: 'x' })), addTransactions: vi.fn(async (items: unknown[]) => ({ added: items.length, duplicates: 0 })), ...over,
+    categorise: vi.fn(async () => 1), split: vi.fn(async (id: string) => ({ id })), unsplit: vi.fn(async (id: string) => ({ id })), approve: vi.fn(async () => ({ updated: 1, alsoChanged: 2, notRemembered: 0 })), getRules: vi.fn(async () => ({ yaml: '', updatedAt: null })), putRules: vi.fn(async () => ({ updatedAt: 'x' })), addTransactions: vi.fn(async (items: unknown[]) => ({ added: items.length, duplicates: 0 })), ...over,
   };
   const a = Fastify();
   await a.register(budgetRoutes, { logger, store: store as never, projector: projector as never, categoriser: categoriser as never, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore });
@@ -28,6 +28,7 @@ describe('/api/budget', () => {
       ['GET', '/api/budget/categories'], ['POST', '/api/budget/categories'], ['PATCH', `/api/budget/categories/${ID}`],
       ['DELETE', `/api/budget/categories/${ID}`], ['POST', `/api/budget/categories/${ID}/archive`], ['GET', '/api/budget/summary'], ['GET', '/api/budget/trend'], ['GET', '/api/budget/transactions'],
       ['PATCH', `/api/budget/transactions/${ID}`], ['POST', '/api/budget/transactions/bulk-categorise'],
+      ['PUT', `/api/budget/transactions/${ID}/split`], ['DELETE', `/api/budget/transactions/${ID}/split`],
       ['POST', '/api/budget/transactions/approve'], ['POST', '/api/budget/transactions/suggest'], ['GET', '/api/budget/rules'], ['PUT', '/api/budget/rules'], ['POST', '/api/budget/imports'],
       ['GET', '/api/budget/plan'], ['GET', '/api/budget/plan?all=1'], ['PUT', `/api/budget/categories/${ID}/months/2031-03`], ['PUT', `/api/budget/categories/${ID}/months`],
     ] as const) {
@@ -137,6 +138,18 @@ describe('/api/budget', () => {
     expect(store.categorise).not.toHaveBeenCalled();
     expect((await a.inject({ method: 'PATCH', url: `/api/budget/transactions/${ID}`, headers: auth, payload: { categoryId: null } })).statusCode).toBe(200);
     expect(store.categorise).toHaveBeenCalledWith([ID], null);
+  });
+
+  it('splits a transaction and ends a split, passing the parts to the store to check', async () => {
+    const parts = [{ categoryId: ID, amountCents: -1000 }, { categoryId: ID, amountCents: -500 }];
+    const { a, store } = await app({ unsplit: vi.fn(async () => { throw new BudgetError('That transaction is not split', 'conflict'); }) });
+    expect((await a.inject({ method: 'PUT', url: '/api/budget/transactions/x/split', headers: auth, payload: { parts } })).statusCode).toBe(400);
+    const res = await a.inject({ method: 'PUT', url: `/api/budget/transactions/${ID}/split`, headers: auth, payload: { parts } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toEqual({ ok: true, transaction: { id: ID } });
+    expect(store.split).toHaveBeenCalledWith(ID, parts);
+    expect((await a.inject({ method: 'DELETE', url: `/api/budget/transactions/${ID}/split`, headers: auth })).statusCode).toBe(409);
   });
 
   it('imports a bank file sent as the raw body', async () => {
