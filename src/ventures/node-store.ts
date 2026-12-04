@@ -12,7 +12,7 @@ import { VentureError, isUniqueViolation } from './venture-error.js';
 export const MAX_DEPTH = 4;
 export const MAX_NODES = 200;
 export const MAX_NAME_LENGTH = 120;
-export const NODE_KINDS = ['company', 'group', 'business'] as const;
+export const NODE_KINDS = ['company', 'group', 'business', 'personal'] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
 
 const NAME_INDEX = 'venture_nodes_name_idx';
@@ -62,6 +62,29 @@ function cleanName(v: unknown): string {
   if (name === '') throw new VentureError('Give the business a name');
   if ([...name].length > MAX_NAME_LENGTH) throw new VentureError(`Keep a name to ${MAX_NAME_LENGTH} characters`);
   return name;
+}
+
+/**
+ * A personal project (ADR-098) stands on its own: no parent, nothing under it. And a business can become one only while
+ * it keeps nothing a personal project does not (a vision, goals, rocks, meetings), so nothing is hidden by the change.
+ */
+async function checkPersonal(client: Pick<DbPool, 'query'>, id: string | null, kind: NodeKind, parentId: string | null): Promise<void> {
+  if (parentId !== null) {
+    const parent = await client.query<{ kind: NodeKind }>('SELECT kind FROM venture_nodes WHERE id = $1', [parentId]);
+    if (parent.rows[0]?.kind === 'personal') throw new VentureError('A personal project cannot hold other projects', 'conflict');
+  }
+  if (kind !== 'personal') return;
+  if (parentId !== null) throw new VentureError('A personal project stands on its own: it cannot go under a business', 'conflict');
+  if (id === null) return;
+  const kept = await client.query<{ part: string }>(
+    `SELECT 'projects under it' AS part WHERE EXISTS (SELECT 1 FROM venture_nodes WHERE parent_id = $1)
+     UNION ALL SELECT 'a vision' WHERE EXISTS (SELECT 1 FROM venture_vision_versions WHERE node_id = $1)
+     UNION ALL SELECT 'goals' WHERE EXISTS (SELECT 1 FROM venture_goals WHERE node_id = $1)
+     UNION ALL SELECT 'rocks' WHERE EXISTS (SELECT 1 FROM venture_rocks WHERE node_id = $1)
+     UNION ALL SELECT 'meetings' WHERE EXISTS (SELECT 1 FROM venture_meetings WHERE node_id = $1)`, [id]);
+  if (kept.rows.length > 0) {
+    throw new VentureError(`It has ${kept.rows.map(r => r.part).join(', ')}, which a personal project does not keep. Make a new personal project instead.`, 'conflict');
+  }
 }
 
 function cleanKind(v: unknown): NodeKind {
@@ -139,6 +162,7 @@ export class NodeStore {
         if (parent.rows[0].archived_at) throw new VentureError('Restore the parent business first', 'conflict');
         if (await depthOf(client, parentId) + 1 > MAX_DEPTH) throw new VentureError(`Businesses can nest ${MAX_DEPTH} levels deep`, 'conflict');
       }
+      await checkPersonal(client, null, kind, parentId);
       const next = await client.query<{ p: number }>(
         'SELECT coalesce(max(position) + 1, 0)::int AS p FROM venture_nodes WHERE parent_id IS NOT DISTINCT FROM $1', [parentId]);
       const made = await client.query<{ id: string }>(
@@ -184,6 +208,9 @@ export class NodeStore {
           if (patch.position === undefined) set('position', next.rows[0]!.p);
         }
       }
+      const kind = patch.kind !== undefined ? cleanKind(patch.kind) : current.kind;
+      const parentId = patch.parentId !== undefined ? cleanParent(patch.parentId) : current.parent_id;
+      if (kind !== current.kind || parentId !== current.parent_id) await checkPersonal(client, id, kind, parentId);
       if (sets.length > 0) await client.query(`UPDATE venture_nodes SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, values);
       return this.getWith(client, id);
     });

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ProjectsShell, ProjectsGate } from './ProjectsShell.js';
-import { ventureClient, KIND_LABEL, type NodeKind, type VentureLoad, type VentureNode } from './venture-data.js';
+import { ventureClient, KIND_LABEL, isPersonal, type NodeKind, type VentureLoad, type VentureNode } from './venture-data.js';
 import { MONTHS, moveTargets, treeRows } from './venture-utils.js';
 
 export type ProjectsClient = Pick<typeof ventureClient, 'loadNodes' | 'createNode' | 'updateNode' | 'archiveNode' | 'restoreNode'>;
@@ -21,6 +21,7 @@ function NodeForm({ initial, parents, submit, busy, onSubmit, onCancel }: {
   const [v, setV] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
+  const personal = v.kind === 'personal';
   async function go(e: FormEvent) {
     e.preventDefault();
     setError(await onSubmit(v));
@@ -33,27 +34,34 @@ function NodeForm({ initial, parents, submit, busy, onSubmit, onCancel }: {
       </label>
       <label className="bud-field" htmlFor={`${id}-kind`}>
         <span>Kind</span>
-        <select id={`${id}-kind`} className="bud-input" value={v.kind} onChange={e => setV({ ...v, kind: e.target.value as NodeKind })}>
+        <select id={`${id}-kind`} className="bud-input" value={v.kind}
+          onChange={e => { const kind = e.target.value as NodeKind; setV({ ...v, kind, parentId: kind === 'personal' ? null : v.parentId }); }}>
           {KINDS.map(k => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
         </select>
       </label>
-      <label className="bud-field" htmlFor={`${id}-parent`}>
-        <span>Under</span>
-        <select id={`${id}-parent`} className="bud-input" value={v.parentId ?? ''} onChange={e => setV({ ...v, parentId: e.target.value || null })}>
-          <option value="">Nothing (top level)</option>
-          {parents.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-      </label>
+      {personal
+        ? <p className="bud-hint ven-form-note">A personal project stands on its own and keeps a scorecard, issues, to-dos and files.</p>
+        : (
+          <label className="bud-field" htmlFor={`${id}-parent`}>
+            <span>Under</span>
+            <select id={`${id}-parent`} className="bud-input" value={v.parentId ?? ''} onChange={e => setV({ ...v, parentId: e.target.value || null })}>
+              <option value="">Nothing (top level)</option>
+              {parents.filter(p => !isPersonal(p)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+        )}
       <label className="bud-field" htmlFor={`${id}-zone`}>
         <span>Timezone</span>
         <input id={`${id}-zone`} className="bud-input" type="text" placeholder="America/Toronto (blank: the instance's)" maxLength={64} value={v.timezone} onChange={e => setV({ ...v, timezone: e.target.value })} />
       </label>
-      <label className="bud-field" htmlFor={`${id}-fy`}>
-        <span>Fiscal year starts</span>
-        <select id={`${id}-fy`} className="bud-input" value={v.fiscalYearStartMonth} onChange={e => setV({ ...v, fiscalYearStartMonth: Number(e.target.value) })}>
-          {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-        </select>
-      </label>
+      {!personal && (
+        <label className="bud-field" htmlFor={`${id}-fy`}>
+          <span>Fiscal year starts</span>
+          <select id={`${id}-fy`} className="bud-input" value={v.fiscalYearStartMonth} onChange={e => setV({ ...v, fiscalYearStartMonth: Number(e.target.value) })}>
+            {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+          </select>
+        </label>
+      )}
       <div className="ven-form-actions">
         <button type="submit" className="btn btn-primary btn-sm" disabled={busy || v.name.trim() === ''}>{submit}</button>
         {onCancel && <button type="button" className="btn btn-secondary btn-sm" onClick={onCancel}>Cancel</button>}
@@ -161,12 +169,14 @@ export function Projects({ client = ventureClient }: { client?: ProjectsClient }
                 <li key={n.id} className={`ven-node${n.archivedAt ? ' is-archived' : ''}`} style={{ paddingLeft: `${depth * 22}px` }}>
                   <div className="ven-node-row">
                     <div className="ven-node-main">
-                      {n.archivedAt ? <span className="ven-node-name">{n.name}</span> : (
-                        <Link to="/projects/$nodeId/vision" params={{ nodeId: n.id }} className="ven-node-name">{n.name}</Link>
-                      )}
+                      {n.archivedAt
+                        ? <span className="ven-node-name">{n.name}</span>
+                        : isPersonal(n)
+                          ? <Link to="/projects/$nodeId/scorecard" params={{ nodeId: n.id }} className="ven-node-name">{n.name}</Link>
+                          : <Link to="/projects/$nodeId/vision" params={{ nodeId: n.id }} className="ven-node-name">{n.name}</Link>}
                       <span className="ven-kind">{KIND_LABEL[n.kind]}</span>
                       {n.archivedAt && <span className="ven-kind">Archived</span>}
-                      <span className="bud-hint">{visionLine(n)}</span>
+                      <span className="bud-hint">{isPersonal(n) ? 'Scorecard, issues, to-dos and files' : visionLine(n)}</span>
                     </div>
                     <div className="ven-actions">
                       {n.archivedAt ? (

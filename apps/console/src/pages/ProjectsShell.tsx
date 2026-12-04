@@ -4,18 +4,50 @@ import { MobileMenuContext } from '../context/MobileMenu.js';
 import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
-import type { VentureLoad } from './venture-data.js';
+import { PERSONAL_TABS, ventureClient, type NodeKind, type VentureLoad } from './venture-data.js';
 import { ProjectsAssistant } from './chat/ProjectsAssistant.js';
 import '../styles/projects.css';
 
 export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'files' | 'data';
 
+type NodeTab = Exclude<ProjectsTab, 'overview' | 'data'>;
+const NODE_TABS: Array<{ tab: NodeTab; label: string; to: `/projects/$nodeId/${NodeTab}` }> = [
+  { tab: 'vision', label: 'Vision', to: '/projects/$nodeId/vision' },
+  { tab: 'scorecard', label: 'Scorecard', to: '/projects/$nodeId/scorecard' },
+  { tab: 'rocks', label: 'Rocks', to: '/projects/$nodeId/rocks' },
+  { tab: 'todos', label: 'To-dos', to: '/projects/$nodeId/todos' },
+  { tab: 'issues', label: 'Issues', to: '/projects/$nodeId/issues' },
+  { tab: 'meeting', label: 'Meeting', to: '/projects/$nodeId/meeting' },
+  { tab: 'files', label: 'Files', to: '/projects/$nodeId/files' },
+];
+const keptByPersonal = (tab: ProjectsTab): boolean => (PERSONAL_TABS as readonly string[]).includes(tab);
+
+/** What kind of project is open, so a personal project shows only its own tabs. Unknown until read, or if it cannot be. */
+function useNodeKind(nodeId: string | undefined, client: Pick<typeof ventureClient, 'loadNodes'>): NodeKind | null {
+  const [kind, setKind] = useState<NodeKind | null>(null);
+  useEffect(() => {
+    if (!nodeId) { setKind(null); return; }
+    let live = true;
+    void client.loadNodes().then(load => {
+      if (live) setKind(load.state === 'ok' ? load.data.find(n => n.id === nodeId)?.kind ?? null : null);
+    });
+    return () => { live = false; };
+  }, [nodeId, client]);
+  return kind;
+}
+
 /**
  * Layout shared by the Projects pages: sidebar, topbar, a tab bar, and the assistant beside the page. The tabs that
  * belong to one business appear once a business is chosen; later steps add the scorecard and the rest beside them.
  */
-export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTab; nodeId?: string; children: ReactNode }) {
+export function ProjectsShell({ active, nodeId, children, client = ventureClient }: {
+  active: ProjectsTab; nodeId?: string; children: ReactNode; client?: Pick<typeof ventureClient, 'loadNodes'>;
+}) {
   const [theme, setTheme] = useTheme();
+  const personal = useNodeKind(nodeId, client) === 'personal';
+  const tabs = NODE_TABS.filter(t => !personal || keptByPersonal(t.tab));
+  // A personal project keeps a scorecard, issues, to-dos and files (ADR-098); any other tab of it says so rather than show nothing.
+  const outside = personal && nodeId !== undefined && active !== 'overview' && active !== 'data' && !keptByPersonal(active);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -36,35 +68,24 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
             <Link to="/projects/data" className={`ven-tab${active === 'data' ? ' is-active' : ''}`} aria-current={active === 'data' ? 'page' : undefined}>
               Data
             </Link>
-            {nodeId && (
-              <>
-                <Link to="/projects/$nodeId/vision" params={{ nodeId }} className={`ven-tab${active === 'vision' ? ' is-active' : ''}`} aria-current={active === 'vision' ? 'page' : undefined}>
-                  Vision
-                </Link>
-                <Link to="/projects/$nodeId/scorecard" params={{ nodeId }} className={`ven-tab${active === 'scorecard' ? ' is-active' : ''}`} aria-current={active === 'scorecard' ? 'page' : undefined}>
-                  Scorecard
-                </Link>
-                <Link to="/projects/$nodeId/rocks" params={{ nodeId }} className={`ven-tab${active === 'rocks' ? ' is-active' : ''}`} aria-current={active === 'rocks' ? 'page' : undefined}>
-                  Rocks
-                </Link>
-                <Link to="/projects/$nodeId/todos" params={{ nodeId }} className={`ven-tab${active === 'todos' ? ' is-active' : ''}`} aria-current={active === 'todos' ? 'page' : undefined}>
-                  To-dos
-                </Link>
-                <Link to="/projects/$nodeId/issues" params={{ nodeId }} className={`ven-tab${active === 'issues' ? ' is-active' : ''}`} aria-current={active === 'issues' ? 'page' : undefined}>
-                  Issues
-                </Link>
-                <Link to="/projects/$nodeId/meeting" params={{ nodeId }} className={`ven-tab${active === 'meeting' ? ' is-active' : ''}`} aria-current={active === 'meeting' ? 'page' : undefined}>
-                  Meeting
-                </Link>
-                <Link to="/projects/$nodeId/files" params={{ nodeId }} className={`ven-tab${active === 'files' ? ' is-active' : ''}`} aria-current={active === 'files' ? 'page' : undefined}>
-                  Files
-                </Link>
-              </>
-            )}
+            {nodeId && tabs.map(t => (
+              <Link key={t.tab} to={t.to} params={{ nodeId }} className={`ven-tab${active === t.tab ? ' is-active' : ''}`} aria-current={active === t.tab ? 'page' : undefined}>
+                {t.label}
+              </Link>
+            ))}
           </nav>
           <div className="ven-scroll">
             <div className="ven-body">
-              <ProjectsAssistant nodeId={nodeId}>{version => <div key={version}>{children}</div>}</ProjectsAssistant>
+              <ProjectsAssistant nodeId={nodeId}>
+                {version => (outside
+                  ? (
+                    <div className="dash-card" role="status">
+                      <h2 className="dash-card-title">Not part of a personal project</h2>
+                      <p className="dash-card-quiet">A personal project keeps a scorecard, issues, to-dos and files. Change it to a business on the Businesses tab to plan a vision, rocks and meetings.</p>
+                    </div>
+                  )
+                  : <div key={version}>{children}</div>)}
+              </ProjectsAssistant>
             </div>
           </div>
         </main>

@@ -15,6 +15,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Added
 
+- **Personal projects** — projects with only a scorecard, issues, to-dos and files; no vision, rocks or meetings. (ADR-098)
 - **Projects Files tab** — each business keeps its business plans and pro formas; upload, download, archive.
 - **Plan review card** — untick, edit and settle proposed items in chat; files are kept on Apply.
 - **Business plan import** — the Project Manager proposes vision, goals, rocks, scorecard, issues from attached files. (ADR-097)

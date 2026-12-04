@@ -7,6 +7,7 @@
 import type { DbPool } from '../db/connection.js';
 import { isUuid } from '../util/uuid.js';
 import { VentureError, isUniqueViolation } from './venture-error.js';
+import { refusePersonal } from './node-tx.js';
 import { cleanVision, visionIsBlank, type VisionContent } from './vision-content.js';
 
 export type VisionStatus = 'draft' | 'current' | 'superseded';
@@ -98,7 +99,7 @@ export class VisionStore {
     await this.inNode(nodeId, async client => {
       const gone = await client.query(`DELETE FROM venture_vision_versions WHERE node_id = $1 AND status = 'draft'`, [nodeId]);
       if (gone.rowCount === 0) throw new VentureError('There is no draft to discard', 'not_found');
-    });
+    }, false);
   }
 
   /** The draft becomes the current version, and the one before it becomes history. Adopted words never change. */
@@ -125,13 +126,15 @@ export class VisionStore {
   }
 
   /** Run a change to one business's vision in a transaction that holds that business's row, so changes queue up. */
-  private async inNode<T>(nodeId: string, work: (client: Queryable) => Promise<T>): Promise<T> {
+  private async inNode<T>(nodeId: string, work: (client: Queryable) => Promise<T>, writes = true): Promise<T> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const node = await client.query<{ archived_at: Date | null }>('SELECT archived_at FROM venture_nodes WHERE id = $1 FOR UPDATE', [nodeId]);
+      const node = await client.query<{ archived_at: Date | null; kind: string }>('SELECT archived_at, kind FROM venture_nodes WHERE id = $1 FOR UPDATE', [nodeId]);
       if (!node.rows[0]) throw new VentureError('No such business', 'not_found');
       if (node.rows[0].archived_at) throw new VentureError('Restore the business before changing its vision', 'conflict');
+      // A personal project keeps no vision (ADR-098); throwing a draft away is still allowed.
+      if (writes) refusePersonal(node.rows[0].kind, 'vision');
       const done = await work(client);
       await client.query('COMMIT');
       return done;
