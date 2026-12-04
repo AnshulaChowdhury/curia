@@ -7,6 +7,7 @@ import type { VisionStore } from '../vision-store.js';
 import type { TractionStore } from '../traction-store.js';
 import type { IssueStore } from '../issue-store.js';
 import type { ScorecardStore } from '../scorecard-store.js';
+import type { ProFormaStore } from '../pro-forma/pro-forma-store.js';
 import type { VentureProposer } from './proposal-store.js';
 import type { AttachedFileForAgent, DocumentReadForAgent } from '../../chat-files/file-reader.js';
 import type { SheetReadForAgent } from '../../budget/sheet-reader.js';
@@ -31,7 +32,19 @@ export class VentureReader implements Pick<VenturesAssistant, 'businesses' | 'ov
     private readonly traction: Pick<TractionStore, 'traction' | 'todos'>,
     private readonly issues: Pick<IssueStore, 'list'>,
     private readonly scorecards: Pick<ScorecardStore, 'scorecard'>,
+    private readonly proForma?: Pick<ProFormaStore, 'get'>,
   ) {}
+
+  /** The business's adopted pro forma in brief, and whether a draft is being written. A personal project has none. */
+  private async proFormaBrief(nodeId: string, kind: string): Promise<unknown> {
+    if (!this.proForma || kind === 'personal') return null;
+    const pf = await this.proForma.get(nodeId);
+    const c = pf.current;
+    return {
+      hasDraft: pf.draft !== null,
+      current: c ? { version: c.version, origin: c.origin, years: c.statements.years.map((y, i) => ({ year: i + 1, revenue: y.revenue / 100, netIncome: y.netIncome / 100, cash: y.cash / 100 })) } : null,
+    };
+  }
 
   async businesses() {
     const all = await this.nodes.list();
@@ -40,13 +53,16 @@ export class VentureReader implements Pick<VenturesAssistant, 'businesses' | 'ov
 
   /** One business: its vision, this quarter's goals and rocks with their tasks, open issues and open to-dos. */
   async overview(nodeId: string) {
-    const [vision, traction, issues, todos] = await Promise.all([
-      this.vision.get(nodeId), this.traction.traction(nodeId), this.issues.list(nodeId), this.traction.todos(nodeId),
+    const [vision, traction, issues, todos, nodes] = await Promise.all([
+      this.vision.get(nodeId), this.traction.traction(nodeId), this.issues.list(nodeId), this.traction.todos(nodeId), this.nodes.list(),
     ]);
+    const kind = nodes.find(n => n.id === nodeId)?.kind ?? 'business';
+    const proForma = await this.proFormaBrief(nodeId, kind);
     const open = (s: string) => s !== 'done' && s !== 'cancelled';
     const cut = <T>(rows: T[]) => ({ shown: rows.slice(0, MAX_ROWS), left: Math.max(0, rows.length - MAX_ROWS) });
     return {
-      business: traction.node,
+      business: { ...traction.node, kind },
+      proForma,
       quarter: traction.quarter,
       vision: vision.current ? { version: vision.current.version, content: vision.current.content } : null,
       hasDraftVision: vision.draft !== null,

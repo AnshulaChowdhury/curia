@@ -68,11 +68,13 @@ export function cleanProForma(assumptions: unknown, targets: unknown): { assumpt
 export class ProFormaStore {
   constructor(private readonly pool: DbPool) {}
 
-  private async requireBusiness(db: Queryable, nodeId: string): Promise<{ name: string }> {
+  /** The business, refusing a personal project; `live` also refuses an archived business, for a change. */
+  private async requireBusiness(db: Queryable, nodeId: string, live = false): Promise<{ name: string }> {
     if (!isUuid(nodeId)) throw new VentureError('A business id is required');
-    const { rows } = await db.query<{ name: string; kind: string }>('SELECT name, kind FROM venture_nodes WHERE id = $1', [nodeId]);
+    const { rows } = await db.query<{ name: string; kind: string; archived_at: Date | null }>('SELECT name, kind, archived_at FROM venture_nodes WHERE id = $1', [nodeId]);
     if (!rows[0]) throw new VentureError('No such business', 'not_found');
     refusePersonal(rows[0].kind, 'pro forma');
+    if (live && rows[0].archived_at) throw new VentureError('Restore the business before changing its plan', 'conflict');
     return rows[0];
   }
 
@@ -113,7 +115,7 @@ export class ProFormaStore {
       return view(made.rows[0]!);
     };
     if (db) {
-      await this.requireBusiness(db, nodeId);
+      await this.requireBusiness(db, nodeId, true);
       return work(db);
     }
     try {

@@ -37,7 +37,7 @@ type Client = NonNullable<Parameters<typeof useVentureProposal>[3]>;
 function Harness({ client, onApplied }: { client: Client; onApplied: () => void }) {
   const plan = useVentureProposal('chat-1', false, onApplied, client);
   return (
-    <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} note={plan.note}
+    <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} calibrationOff={plan.calibrationOff} note={plan.note}
       onApply={() => void plan.apply()} onDiscard={() => void plan.discard()} onDismiss={plan.dismiss}
       onRevise={r => void plan.revise(r)} onSaveFiles={() => void plan.saveFiles()} />
   );
@@ -189,4 +189,42 @@ describe('a proposal made from a plan and pro forma', () => {
     expect(host.querySelector('p')!.dataset['id']).toBe('p2');
     expect(host.querySelector('p')!.textContent).toBe('The Project Manager sent a revised proposal. Earlier unticks and choices were reset.');
   });
+
+describe('a pro forma read from an uploaded one', () => {
+  const checked: VentureProposal = {
+    id: 'p3', nodeId: 'n1', business: 'Acme Works', summary: '', expiresAt: '', openChoices: 0,
+    changes: [{
+      key: '0', kind: 'pro_forma', title: 'Pro forma draft', detail: '3 years from 2027-01; lands as a draft, never adopted', editable: {},
+      calibration: { tolerancePct: 2, matched: 1, off: 1, results: [
+        { metric: 'revenue', year: 1, valueCents: 6000000, modelCents: 6000000, diffPct: 0, matches: true, source: 'P&L!C5' },
+        { metric: 'netIncome', year: 1, valueCents: 1000000, modelCents: 500000, diffPct: -50, matches: false, source: 'P&L!C20' },
+      ] },
+    }],
+  };
+
+  it('shows the server\'s check against the file\'s totals, and says on Apply how many are off', async () => {
+    const apply = vi.fn(async () => ({ applied: 1, business: 'Acme Works', filed: 1 }));
+    const { host, button } = await show({ pending: async () => checked, apply, discard: vi.fn() });
+    expect(host.textContent).toContain('Checked: 1 of 2 totals are more than 2% off the uploaded pro forma.');
+    const off = host.querySelector('.ven-calibration tr.pf-off')!;
+    expect(off.textContent).toContain('netIncome');
+    expect(off.textContent).toContain('-50%');
+    expect(off.getAttribute('title')).toBe('P&L!C20');
+    expect(button('Apply with 1 total off')!.disabled).toBe(false);
+    expect([...host.querySelectorAll('summary')].map(x => x.textContent)).toEqual(['Pro forma (1)']);
+  });
+
+  it('counts the totals off so a bare "yes" is not taken as applying it', async () => {
+    const seen: number[] = [];
+    function Watch() {
+      const state = useVentureProposal('chat-1', false, undefined, { pending: async () => checked, apply: vi.fn(), discard: vi.fn() });
+      seen.push(state.calibrationOff);
+      return null;
+    }
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => { root!.render(<Watch />); });
+    expect(seen[seen.length - 1]).toBe(1);
+  });
+});
 });

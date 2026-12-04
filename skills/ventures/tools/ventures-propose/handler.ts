@@ -9,6 +9,17 @@ import { delegationOriginChannelId, delegationOriginConversationId } from '../..
 import { VentureError } from '../../../../src/ventures/venture-error.js';
 
 export const AWAITING = 'NOTHING HAS BEEN CHANGED YET. A card in the chat shows these changes. They are made only if the owner replies "yes" or presses Apply there.';
+/** What the code found comparing the model with the uploaded pro forma, said so the agent acts on it. */
+function proFormaCheck(c: NonNullable<Awaited<ReturnType<NonNullable<ToolContext['venturesAssistant']>['propose']>>['calibration']>) {
+  const off = c.results.filter(r => !r.matches).map(r => ({ metric: r.metric, year: r.year, spreadsheet: r.valueCents / 100, model: r.modelCents / 100, diffPct: r.diffPct, source: r.source }));
+  return {
+    matched: c.matched, off: c.off, tolerancePct: c.tolerancePct, offTotals: off,
+    instruction: c.off === 0
+      ? 'Every total matches the uploaded pro forma. Say so in your reply.'
+      : 'Some totals are off. Find which assumptions explain each gap (read the spreadsheet\'s rows and formulas again), adjust them and propose again. If a gap remains because the model lacks a mechanic the spreadsheet has, say which totals and why in your reply. Never change a target to make it match.',
+  };
+}
+
 export const QUESTIONS = 'The files disagree on some values: the card shows each choice with nothing picked, and it cannot be applied until the owner chooses. Ask those questions FIRST in your reply, with both values and their sources, and do not say which you think is right.';
 
 export class VenturesProposeHandler implements ToolHandler {
@@ -26,6 +37,7 @@ export class VenturesProposeHandler implements ToolHandler {
         data: {
           proposed: true, status: AWAITING, business: done.business, changes: done.changes, openChoices: done.openChoices,
           ...(done.openChoices > 0 ? { questions: QUESTIONS } : {}),
+          ...(done.calibration ? { proFormaCheck: proFormaCheck(done.calibration) } : {}),
         },
       };
     } catch (err) {

@@ -6,9 +6,10 @@
 import { useState } from 'react';
 import type { ChangeKind, ChangeView, FileKind, Revision, VentureProposal } from './venture-proposal-client.js';
 
-const KIND: Record<ChangeKind, string> = { goal: 'Goal', rock: 'Rock', task: 'Task', todo: 'To-do', issue: 'Issue', measurable: 'Measurable', vision: 'Vision' };
+const KIND: Record<ChangeKind, string> = { goal: 'Goal', rock: 'Rock', task: 'Task', todo: 'To-do', issue: 'Issue', measurable: 'Measurable', vision: 'Vision', pro_forma: 'Pro forma' };
 const GROUPS: Array<{ kinds: ChangeKind[]; label: string }> = [
   { kinds: ['vision'], label: 'Vision' },
+  { kinds: ['pro_forma'], label: 'Pro forma' },
   { kinds: ['goal'], label: 'Goals' },
   { kinds: ['rock'], label: 'Rocks' },
   { kinds: ['measurable'], label: 'Scorecard' },
@@ -32,6 +33,8 @@ export interface VentureProposalCardProps {
   onApply: () => void; onDiscard: () => void; onDismiss: () => void;
   /** Why Apply waits, e.g. "2 left to decide". */
   blocked?: string | null;
+  /** Totals of an uploaded pro forma the proposed one does not reproduce. */
+  calibrationOff?: number;
   note?: string | null;
   onRevise?: (revision: Revision) => void;
   onSaveFiles?: () => void;
@@ -95,6 +98,33 @@ function Edit({ change, busy, onRevise, onDone }: { change: ChangeView; busy: bo
   );
 }
 
+const units = (cents: number): string => {
+  const n = Math.round(Math.abs(cents) / 100).toLocaleString('en-US');
+  return cents < 0 ? `(${n})` : n;
+};
+
+/** The model built from the proposed assumptions against the uploaded pro forma's own totals, as the server checked it. */
+function Calibration({ c }: { c: NonNullable<ChangeView['calibration']> }) {
+  return (
+    <div className="ven-calibration" role="group" aria-label="Checked against the uploaded pro forma">
+      <span className={c.off === 0 ? 'bud-ok' : 'bud-error'}>
+        {c.off === 0 ? `Checked: all ${c.matched} totals match the uploaded pro forma within ${c.tolerancePct}%.` : `Checked: ${c.off} of ${c.results.length} totals are more than ${c.tolerancePct}% off the uploaded pro forma.`}
+      </span>
+      <table className="bud-table">
+        <thead><tr><th scope="col">Total</th><th scope="col">Year</th><th scope="col">File</th><th scope="col">Model</th><th scope="col">Off</th></tr></thead>
+        <tbody>
+          {c.results.map(r => (
+            <tr key={`${r.metric}-${r.year}`} className={r.matches ? undefined : 'pf-off'} title={r.source}>
+              <th scope="row">{r.metric}</th><td>{r.year}</td><td>{units(r.valueCents)}</td><td>{units(r.modelCents)}</td>
+              <td>{r.matches ? '✓' : r.diffPct === null ? 'off' : `${r.diffPct > 0 ? '+' : ''}${r.diffPct}%`}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function Item({ change, busy, onRevise }: { change: ChangeView; busy: boolean; onRevise?: (r: Revision) => void }) {
   const [editing, setEditing] = useState(false);
   const ticked = !change.excluded;
@@ -117,13 +147,14 @@ function Item({ change, busy, onRevise }: { change: ChangeView; busy: boolean; o
           {change.settled?.map(s => <span key={s.field} className="bud-hint">{label(s.field)}: you chose {String(s.value)} ({s.source}).</span>)}
         </span>
       )}
+      {change.calibration && <Calibration c={change.calibration} />}
       {canEdit && !editing && <button type="button" className="bud-link" disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
       {canEdit && editing && <Edit change={change} busy={busy} onRevise={onRevise!} onDone={() => setEditing(false)} />}
     </li>
   );
 }
 
-export function VentureProposalCard({ proposal, outcome, error, busy, onApply, onDiscard, onDismiss, blocked = null, note = null, onRevise, onSaveFiles }: VentureProposalCardProps) {
+export function VentureProposalCard({ proposal, outcome, error, busy, onApply, onDiscard, onDismiss, blocked = null, calibrationOff = 0, note = null, onRevise, onSaveFiles }: VentureProposalCardProps) {
   if (!proposal) {
     if (!outcome && !error) return null;
     return (
@@ -189,7 +220,9 @@ export function VentureProposalCard({ proposal, outcome, error, busy, onApply, o
       {note && <p className="bud-hint" role="status">{note}</p>}
       {error && <p className="bud-error" role="alert">{error}</p>}
       <div className="bud-row">
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy || waits !== null} onClick={onApply}>{busy ? 'Working…' : 'Apply'}</button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy || waits !== null} onClick={onApply}>
+          {busy ? 'Working…' : calibrationOff > 0 ? `Apply with ${calibrationOff} total${calibrationOff === 1 ? '' : 's'} off` : 'Apply'}
+        </button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={onDiscard}>Discard</button>
         {waits && <span className="bud-hint">{waits}</span>}
       </div>

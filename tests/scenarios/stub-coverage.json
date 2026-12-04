@@ -906,6 +906,10 @@
     "coordinator delegates a plan import to the project manager": {
       "unstubbed": null,
       "reason": "New with the business-plan import (ADR-097); not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "project manager calibrates a pro forma to the uploaded spreadsheet": {
+      "unstubbed": null,
+      "reason": "New with the pro forma (ADR-099); not yet run (paid suite, opt-in agent). The first run records coverage."
     }
   }
 }

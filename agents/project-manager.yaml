@@ -1,5 +1,5 @@
 name: project-manager
-version: "0.2.0"
+version: "0.3.0"
 role: specialist
 description: >-
   Project Manager for the PRINCIPAL. Reads each of the principal's businesses (vision, goals, quarterly rocks, tasks,
