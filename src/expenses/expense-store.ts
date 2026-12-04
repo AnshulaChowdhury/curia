@@ -74,6 +74,8 @@ export interface ReportLine extends Record<LineRefKey, Ref | null> {
   /** What is owed: a refund is negative. */
   amountCents: number;
   categoryName: string;
+  /** True when the line is one part of a split transaction: its amount is that part's, not the whole transaction's. */
+  splitPart: boolean;
   /** Which of the QuickBooks choices were made on this line, not inherited from the category. */
   own: Record<LineRefKey, boolean>;
   memo: string;
@@ -135,6 +137,8 @@ interface Candidate {
   transaction_id: string; txn_date: string; account: string; payee: string; description: string; amount_cents: number;
   category_id: string; category_name: string; location_id: string; location_name: string;
   label_id: string | null; label_name: string | null; line_id: string | null; not_before: string | null;
+  /** The part's category when this is one part of a split transaction (ADR-094); null for a whole transaction. */
+  part_category_id: string | null;
 }
 
 interface ReportRow {
@@ -147,8 +151,16 @@ interface ReportRow {
   bill_status: SendStatus | null;
 }
 
+/**
+ * Where a line's money sits in the budget now: the transaction's category, or for a line that is one part of a split, that
+ * part's category while the split still has it. Needs `line`, `t` (its transaction) and `part` (LINE_PART) joined.
+ */
+const NOW_CATEGORY = `(CASE WHEN line.part_category_id IS NULL THEN t.category_id ELSE part.category_id END)`;
+const LINE_PART = `LEFT JOIN budget_transaction_splits part ON part.transaction_id = line.transaction_id AND part.category_id = line.part_category_id`;
+/** A part line whose part has a different amount now, or is gone. */
+const PART_CHANGED = `(line.part_category_id IS NOT NULL AND part.amount_cents IS DISTINCT FROM -line.amount_cents)`;
 /** A submitted line whose transaction no longer sits where it did. */
-const CHANGED = `(t.category_id IS DISTINCT FROM line.category_id OR cs.location_id IS DISTINCT FROM r.location_id)`;
+const CHANGED = `(${NOW_CATEGORY} IS DISTINCT FROM line.category_id OR cs.location_id IS DISTINCT FROM r.location_id OR ${PART_CHANGED})`;
 
 const REPORTS = `SELECT r.id, r.number, r.period_start::text, r.period_end::text, r.location_id, r.location_name, r.label_id, r.label_name,
     r.status, r.vendor_id, r.vendor_name, r.bill_date::text, r.submitted_vendor_id, r.submitted_vendor_name, r.submitted_bill_date::text,
@@ -160,7 +172,8 @@ const REPORTS = `SELECT r.id, r.number, r.period_start::text, r.period_end::text
   LEFT JOIN expense_label_vendors lv ON lv.label_id = r.label_id
   LEFT JOIN expense_report_lines line ON line.report_id = r.id
   LEFT JOIN budget_transactions t ON t.id = line.transaction_id
-  LEFT JOIN expense_category_settings cs ON cs.category_id = t.category_id`;
+  ${LINE_PART}
+  LEFT JOIN expense_category_settings cs ON cs.category_id = ${NOW_CATEGORY}`;
 const REPORTS_GROUP = 'GROUP BY r.id, lv.label_id';
 
 function toSummary(r: ReportRow): ReportSummary {
@@ -301,27 +314,29 @@ export class ExpenseStore {
   private async rebuild(db: DbPoolClient): Promise<void> {
     const { frequency, startDate } = await this.settingsIn(db);
     const { rows: candidates } = await db.query<Candidate>(
-      `SELECT t.id AS transaction_id, t.txn_date::text AS txn_date, t.account, t.payee, t.description, t.amount_cents,
+      // One candidate per transaction in a company-expense category, or per part of a split one that is (ADR-094).
+      `SELECT t.id AS transaction_id, t.txn_date::text AS txn_date, t.account, t.payee, t.description, a.amount_cents,
               c.id AS category_id, c.name AS category_name, cs.location_id, cs.location_name,
-              l.id AS label_id, l.name AS label_name, line.id AS line_id, line.not_before::text AS not_before
-       FROM budget_transactions t
-       JOIN expense_category_settings cs ON cs.category_id = t.category_id AND cs.location_id IS NOT NULL
-       JOIN budget_categories c ON c.id = t.category_id
+              l.id AS label_id, l.name AS label_name, line.id AS line_id, line.not_before::text AS not_before, a.part_category_id
+       FROM (SELECT *, CASE WHEN split_id IS NULL THEN NULL ELSE category_id END AS part_category_id FROM budget_allocations) a
+       JOIN budget_transactions t ON t.id = a.transaction_id
+       JOIN expense_category_settings cs ON cs.category_id = a.category_id AND cs.location_id IS NOT NULL
+       JOIN budget_categories c ON c.id = a.category_id
        LEFT JOIN budget_account_labels al ON al.account = t.account
        LEFT JOIN budget_labels l ON l.id = al.label_id
-       LEFT JOIN expense_report_lines line ON line.transaction_id = t.id
+       LEFT JOIN expense_report_lines line ON line.transaction_id = t.id AND line.part_category_id IS NOT DISTINCT FROM a.part_category_id
        LEFT JOIN expense_reports r ON r.id = line.report_id
-       WHERE t.amount_cents <> 0 AND t.txn_date >= $1::date AND (r.status IS NULL OR r.status = 'draft')
+       WHERE a.amount_cents <> 0 AND t.txn_date >= $1::date AND (r.status IS NULL OR r.status = 'draft')
          AND NOT EXISTS (SELECT 1 FROM expense_exclusions x WHERE x.transaction_id = t.id)
-       ORDER BY t.txn_date, t.id`,
+       ORDER BY t.txn_date, t.id, c.name`,
       [startDate],
     );
 
-    // What no longer qualifies leaves its draft.
+    // What no longer qualifies leaves its draft: a line no candidate is, such as a whole transaction since split.
     await db.query(
       `DELETE FROM expense_report_lines line USING expense_reports r
-       WHERE r.id = line.report_id AND r.status = 'draft' AND NOT (line.transaction_id = ANY($1::uuid[]))`,
-      [candidates.map(c => c.transaction_id)],
+       WHERE r.id = line.report_id AND r.status = 'draft' AND NOT (line.id = ANY($1::uuid[]))`,
+      [candidates.flatMap(c => (c.line_id ? [c.line_id] : []))],
     );
 
     const { rows: reports } = await db.query<{ id: string; period_start: string; period_end: string; location_id: string; label_id: string | null; status: string }>(
@@ -366,9 +381,10 @@ export class ExpenseStore {
         );
       } else {
         await db.query(
-          `INSERT INTO expense_report_lines (report_id, txn_date, account, payee, description, amount_cents, category_id, category_name, transaction_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [...values, c.transaction_id],
+          `INSERT INTO expense_report_lines (report_id, txn_date, account, payee, description, amount_cents, category_id, category_name,
+             transaction_id, part_category_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [...values, c.transaction_id, c.part_category_id],
         );
       }
     }
@@ -384,23 +400,25 @@ export class ExpenseStore {
       await this.rebuild(db);
       return this.settingsIn(db);
     });
-    const waiting = `FROM budget_transactions t
+    // By allocation, so a part of a split transaction counts; a transaction is counted once.
+    const waiting = `FROM budget_allocations t
       JOIN expense_category_settings cs ON cs.category_id = t.category_id
-      LEFT JOIN expense_report_lines line ON line.transaction_id = t.id
+      LEFT JOIN expense_report_lines line ON line.transaction_id = t.transaction_id
+        AND line.part_category_id IS NOT DISTINCT FROM (CASE WHEN t.split_id IS NULL THEN NULL ELSE t.category_id END)
       LEFT JOIN expense_reports r ON r.id = line.report_id
       WHERE t.amount_cents <> 0 AND t.txn_date >= $1::date AND (r.status IS NULL OR r.status = 'draft')
-        AND NOT EXISTS (SELECT 1 FROM expense_exclusions x WHERE x.transaction_id = t.id)`;
+        AND NOT EXISTS (SELECT 1 FROM expense_exclusions x WHERE x.transaction_id = t.transaction_id)`;
     const [reports, labels, noLocation, unlabelled, leftOff] = await Promise.all([
       this.pool.query<ReportRow>(`${REPORTS} ${REPORTS_GROUP} ORDER BY r.period_start DESC, r.number DESC`),
       this.pool.query<{ id: string; name: string; vendor_id: string | null; vendor_name: string | null }>(
         `SELECT l.id, l.name, v.vendor_id, v.vendor_name FROM budget_labels l
          LEFT JOIN expense_label_vendors v ON v.label_id = l.id ORDER BY lower(l.name), l.id`),
       this.pool.query<{ id: string; name: string; n: string }>(
-        `SELECT c.id, c.name, (SELECT count(*) ${waiting} AND t.category_id = c.id)::text AS n
+        `SELECT c.id, c.name, (SELECT count(DISTINCT t.transaction_id) ${waiting} AND t.category_id = c.id)::text AS n
          FROM expense_category_settings s JOIN budget_categories c ON c.id = s.category_id
          WHERE s.location_id IS NULL ORDER BY lower(c.name)`, [settings.startDate]),
       this.pool.query<{ account: string; n: string }>(
-        `SELECT t.account, count(*)::text AS n ${waiting} AND cs.location_id IS NOT NULL
+        `SELECT t.account, count(DISTINCT t.transaction_id)::text AS n ${waiting} AND cs.location_id IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM budget_account_labels a WHERE a.account = t.account)
          GROUP BY t.account ORDER BY lower(t.account)`, [settings.startDate]),
       this.pool.query<{ transaction_id: string; date: string; account: string; payee: string; description: string; amount_cents: number }>(
@@ -438,12 +456,14 @@ export class ExpenseStore {
               line.account_id, line.account_name, line.tax_code_id, line.tax_code_name, line.class_id, line.class_name,
               own.account_id AS d_account_id, own.account_name AS d_account_name, own.tax_code_id AS d_tax_code_id,
               own.tax_code_name AS d_tax_code_name, own.class_id AS d_class_id, own.class_name AS d_class_name,
-              t.category_id IS DISTINCT FROM line.category_id AS moved_category,
+              ${NOW_CATEGORY} IS DISTINCT FROM line.category_id AS moved_category, ${PART_CHANGED} AS part_changed,
+              line.part_category_id IS NOT NULL AS split_part,
               cs.category_id IS NULL AS not_company, cs.location_id IS DISTINCT FROM r.location_id AS moved_location
        FROM expense_report_lines line
        JOIN expense_reports r ON r.id = line.report_id
        JOIN budget_transactions t ON t.id = line.transaction_id
-       LEFT JOIN expense_category_settings cs ON cs.category_id = t.category_id
+       ${LINE_PART}
+       LEFT JOIN expense_category_settings cs ON cs.category_id = ${NOW_CATEGORY}
        LEFT JOIN expense_category_settings own ON own.category_id = line.category_id
        WHERE line.report_id = $1 ORDER BY line.txn_date, line.id`,
       [id],
@@ -461,7 +481,8 @@ export class ExpenseStore {
       }
       const changes: string[] = [];
       if (submitted) {
-        if (r['moved_category']) changes.push('Its budget category changed');
+        if (r['split_part'] && (r['moved_category'] || r['part_changed'])) changes.push('Its split changed');
+        else if (r['moved_category']) changes.push('Its budget category changed');
         if (r['not_company']) changes.push('No longer a company expense');
         else if (r['moved_location']) changes.push('Its location changed');
       }
@@ -474,6 +495,7 @@ export class ExpenseStore {
         description: r['description'] as string,
         amountCents: r['amount_cents'] as number,
         categoryName: r['category_name'] as string,
+        splitPart: r['split_part'] as boolean,
         ...refs,
         own,
         memo: r['memo'] as string,

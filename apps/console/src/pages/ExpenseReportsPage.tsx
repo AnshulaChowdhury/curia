@@ -121,7 +121,7 @@ function Lines({ report, lists, busy, onChange, onMove, onLeaveOff }: {
               <div className="exp-what">
                 <div className="bud-name">{what}</div>
                 <div className="bud-hint">
-                  {day(line.date)} · {line.account} · {line.categoryName}{line.moved ? ' · moved to a later report' : ''}
+                  {day(line.date)} · {line.account} · {line.categoryName}{line.splitPart ? ' · part of a split transaction' : ''}{line.moved ? ' · moved to a later report' : ''}
                 </div>
                 {line.changes.map(c => <div key={c} className="bud-err">{c}</div>)}
               </div>
