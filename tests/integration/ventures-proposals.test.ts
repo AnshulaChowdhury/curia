@@ -83,7 +83,7 @@ describeIf('projects: proposals from the assistant', () => {
     expect(waiting).toMatchObject({ id: made.id, nodeId: b.id, business: 'P-Apply', summary: 'A first quarter' });
     expect(waiting!.changes.map(c => c.kind)).toEqual(['goal', 'rock', 'task', 'task', 'todo', 'issue', 'measurable']);
 
-    expect(await proposals.apply(made.id, CHAT)).toEqual({ applied: 7, business: 'P-Apply' });
+    expect(await proposals.apply(made.id, CHAT)).toEqual({ applied: 7, business: 'P-Apply', filed: 0 });
     expect(await counts(b.id)).toEqual({ goals: 1, rocks: 1, tasks: 3, issues: 1, measurables: 1 });
     const plan = await traction.traction(b.id);
     expect(plan.rocks[0]!.goalId).toBe(plan.goals[0]!.id);
@@ -226,6 +226,69 @@ describeIf('projects: proposals from the assistant', () => {
       const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'issue', title: 'Rent is rising', horizon: 'long_term', source: 'plan.md' }], [{ fileId: plan, kind: 'business_plan' }]);
       await proposals.apply(made.id, CHAT);
       expect((await issues.list(b.id))[0]).toMatchObject({ source: 'import', sourceRef: made.id, raisedBy: 'curia' });
+    });
+  });
+
+  describe('reviewed on the card by the owner', () => {
+    const attach = async (name: string, text: string) => (await new ChatFileStore(pool, logger).add(CHAT, name, Buffer.from(text))).file.id;
+    const filedTo = async (nodeId: string) => (await pool.query<{ filename: string; kind: string; uploaded_from: string }>(
+      'SELECT filename, kind, uploaded_from FROM venture_files WHERE node_id = $1 ORDER BY filename', [nodeId])).rows;
+    afterAll(async () => { await pool.query(`DELETE FROM venture_files WHERE node_id IN (SELECT id FROM venture_nodes WHERE name LIKE 'P-%')`); });
+
+    it('settles a choice between the files, then applies it and keeps the files with the business', async () => {
+      const b = await biz('Settle');
+      const plan = await attach('plan.md', '# Plan\nRevenue $3M');
+      const model = await attach('model.md', '# Model\nRevenue $2.4M');
+      const made = await proposals.propose(CHAT, b.id, '', [
+        { kind: 'measurable', name: 'Weekly revenue', unit: 'currency', currency: 'USD', owner: 'owner', source: 'both',
+          choices: { target: [{ value: 57692, source: 'plan.md' }, { value: 46154, source: 'model.md' }] } },
+      ], [{ fileId: plan, kind: 'business_plan' }, { fileId: model, kind: 'other' }]);
+      await expect(proposals.revise(made.id, CHAT, { settle: { 0: { target: { option: 7 } } } })).rejects.toThrow(/Choose one of the options/);
+      const { proposal } = await proposals.revise(made.id, CHAT, { settle: { 0: { target: { option: 1 } } }, fileKinds: { [model]: 'pro_forma' } });
+      expect(proposal.openChoices).toBe(0);
+      expect(proposal.changes[0]).toMatchObject({ settled: [{ field: 'target', value: 46154, source: 'model.md' }], editable: { target: 46154 } });
+      expect(proposal.sourceFiles.map(f => f.kind)).toEqual(['business_plan', 'pro_forma']);
+      expect(await proposals.apply(made.id, CHAT)).toEqual({ applied: 1, business: 'P-Settle', filed: 2 });
+      const card = await scorecards.scorecard(b.id);
+      expect(card.rows[0]).toMatchObject({ name: 'Weekly revenue', target: 46154 });
+      expect(await filedTo(b.id)).toEqual([
+        { filename: 'model.md', kind: 'pro_forma', uploaded_from: 'chat' },
+        { filename: 'plan.md', kind: 'business_plan', uploaded_from: 'chat' },
+      ]);
+      expect((await new ChatFileStore(pool, logger).list(CHAT))).toEqual([]);
+    });
+
+    it('unticks a goal with the rocks under it, makes only what is ticked, and refuses to tick a rock without its goal', async () => {
+      const b = await biz('Untick');
+      const made = await proposals.propose(CHAT, b.id, '', await everything(b.id));
+      const { proposal, alsoUnticked } = await proposals.revise(made.id, CHAT, { exclude: ['0'] });
+      expect(alsoUnticked.sort()).toEqual(['1', '2', '3']);
+      expect(proposal.changes.filter(c => c.excluded).map(c => c.key)).toEqual(['0', '1', '2', '3']);
+      await expect(proposals.revise(made.id, CHAT, { include: ['1'] })).rejects.toThrow(/Tick its goal/);
+      expect(await proposals.apply(made.id, CHAT)).toMatchObject({ applied: 3 });
+      expect(await counts(b.id)).toEqual({ goals: 0, rocks: 0, tasks: 1, issues: 1, measurables: 1 });
+    });
+
+    it('takes the owner\'s edits only when they can still be made, and never an edit to a field the files disagree on', async () => {
+      const b = await biz('Edit');
+      const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'todo', title: 'Book the printer', owner: 'owner' }]);
+      const { proposal } = await proposals.revise(made.id, CHAT, { edits: { 0: { title: 'Book the printer for March' } } });
+      expect(proposal.changes[0]!.title).toBe('Book the printer for March');
+      await expect(proposals.revise(made.id, CHAT, { edits: { 0: { title: '' } } })).rejects.toBeInstanceOf(VentureError);
+      await expect(proposals.revise(made.id, CHAT, { edits: { 0: { owner: 'curia' } } })).rejects.toThrow(/cannot be changed here/);
+      expect((await proposals.pending(CHAT))!.changes[0]!.title).toBe('Book the printer for March');
+    });
+
+    it('keeps the files with the business without applying anything, and not twice', async () => {
+      const b = await biz('SaveFiles');
+      const plan = await attach('plan.md', '# Plan\nRisk');
+      const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'issue', title: 'Rent', horizon: 'long_term', source: 'plan.md' }], [{ fileId: plan, kind: 'business_plan' }]);
+      expect(await proposals.saveFiles(made.id, CHAT)).toEqual({ filed: 1, alreadyThere: 0, business: 'P-SaveFiles' });
+      expect(await proposals.saveFiles(made.id, CHAT)).toEqual({ filed: 0, alreadyThere: 1, business: 'P-SaveFiles' });
+      expect((await counts(b.id)).issues).toBe(0);
+      expect(await proposals.pending(CHAT)).not.toBeNull();
+      expect(await proposals.apply(made.id, CHAT)).toMatchObject({ applied: 1, filed: 0 });
+      expect(await filedTo(b.id)).toHaveLength(1);
     });
   });
 });

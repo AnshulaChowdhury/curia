@@ -46,6 +46,10 @@ export interface ProposedChange {
   period?: (typeof PERIODS)[number];
   /** Fields the files disagree on: each with one option per file and no value until the owner settles it. */
   choices?: Record<string, ChoiceOption[]>;
+  /** What the owner chose for a field the files disagreed on, and where it came from. */
+  settled?: Record<string, ChoiceOption>;
+  /** The owner unticked it on the card: it is kept on the card but not made. */
+  excluded?: true;
 }
 /** A file the proposal was made from, attached to the chat it was asked from. */
 export interface SourceFile { fileId: string; kind: FileKind; filename: string }
@@ -54,6 +58,10 @@ export interface ChangeView {
   key: string; kind: ChangeKind; title: string; detail: string;
   source?: string; derived?: string;
   choices?: Array<{ field: string; options: ChoiceOption[] }>;
+  settled?: Array<{ field: string } & ChoiceOption>;
+  excluded?: true;
+  /** The fields the owner can change on the card, as they stand. */
+  editable: Record<string, string | number>;
 }
 export interface VentureProposal {
   id: string; nodeId: string; business: string; summary: string; changes: ChangeView[]; sourceFiles: SourceFile[];
@@ -214,9 +222,43 @@ export function readChanges(input: unknown, fromFiles = false): ProposedChange[]
   return changes;
 }
 
-/** How many fields still wait for the owner to choose between the files. */
+/** How many fields still wait for the owner to choose between the files, among the changes still ticked. */
 export const openChoices = (changes: ProposedChange[]): number =>
-  changes.reduce((n, c) => n + Object.keys(c.choices ?? {}).length, 0);
+  changes.reduce((n, c) => n + (c.excluded ? 0 : Object.keys(c.choices ?? {}).length), 0);
+
+/** The fields the owner may change on the card. A vision is edited on the Vision tab once it is a draft. */
+export const EDITABLE: Record<ChangeKind, readonly string[]> = {
+  goal: ['title', 'doneDefinition', 'targetDate'],
+  rock: ['title', 'doneDefinition', 'quarterStart', 'dueOn'],
+  task: ['title', 'dueOn'],
+  todo: ['title', 'dueOn'],
+  issue: ['title', 'horizon', 'detail'],
+  measurable: ['name', 'target', 'targetHigh'],
+  vision: [],
+};
+
+/** The changes the owner left ticked, with their places in the full list. */
+const ticked = (changes: ProposedChange[]): ProposedChange[] => changes.filter(c => !c.excluded);
+
+/**
+ * Unticking a goal or rock unticks what sits under it, since that could not be made without it. Returns the keys
+ * unticked along the way, so the card can say so.
+ */
+function exclude(changes: ProposedChange[], index: number): string[] {
+  const done: string[] = [];
+  const walk = (i: number) => {
+    const c = changes[i];
+    if (!c || c.excluded) return;
+    c.excluded = true;
+    done.push(String(i));
+    if (!c.ref) return;
+    const pointer = c.kind === 'goal' ? 'goalRef' : c.kind === 'rock' ? 'rockRef' : null;
+    if (!pointer) return;
+    changes.forEach((d, j) => { if (d.fields[pointer] === c.ref) walk(j); });
+  };
+  walk(index);
+  return done;
+}
 
 /** The changes with each open choice filled with its first option: what a trial run checks can be made. */
 function withFirstOptions(changes: ProposedChange[]): ProposedChange[] {
@@ -265,11 +307,17 @@ const SECTION_NAMES: Record<(typeof VISION_SECTIONS)[number], string> = {
 
 /** A short line for the card: where a change goes and what it asks, its source, and any choice still open. */
 export function describe(c: ProposedChange, index: number): ChangeView {
+  const editable = Object.fromEntries(EDITABLE[c.kind].flatMap(f => {
+    const v = c.fields[f];
+    return typeof v === 'string' || typeof v === 'number' ? [[f, v]] : [];
+  }));
   return {
-    key: String(index), ...line(c),
+    key: String(index), ...line(c), editable,
     ...(c.source ? { source: c.source } : {}),
     ...(c.derived ? { derived: c.derived } : {}),
     ...(c.choices ? { choices: Object.entries(c.choices).map(([field, options]) => ({ field, options })) } : {}),
+    ...(c.settled ? { settled: Object.entries(c.settled).map(([field, chosen]) => ({ field, ...chosen })) } : {}),
+    ...(c.excluded ? { excluded: true as const } : {}),
   };
 }
 
@@ -362,7 +410,7 @@ export class VentureProposalStore {
        WHERE p.conversation_id = $1 AND p.status = 'pending' AND p.expires_at > now()`, [conversationId]);
     const r = rows[0];
     return r ? {
-      id: r.id, nodeId: r.node_id, business: r.business, summary: r.summary, changes: r.changes.map(describe), sourceFiles: r.source_files,
+      id: r.id, nodeId: r.node_id, business: r.business, summary: r.summary, changes: r.changes.map((c, i) => describe(c, i)), sourceFiles: r.source_files,
       openChoices: openChoices(r.changes), createdAt: r.created_at.toISOString(), expiresAt: r.expires_at.toISOString(),
     } : null;
   }
@@ -373,26 +421,154 @@ export class VentureProposalStore {
     if (!done.rowCount) throw new VentureError('That proposal is no longer waiting', 'conflict');
   }
 
-  /** The owner's approval: every change, or none. */
-  async apply(id: string, conversationId: string): Promise<{ applied: number; business: string }> {
-    const claimed = await this.pool.query<Row>(
+  /**
+   * The owner's changes on the card: untick or tick items, change an item's fields, settle a choice between the
+   * files, relabel a source file. The revised proposal is tried out again before it is kept, so the card never offers
+   * Apply for something that cannot be made. Only the owner's console can call this.
+   */
+  async revise(id: string, conversationId: string, input: unknown): Promise<{ proposal: VentureProposal; alsoUnticked: string[] }> {
+    if (!isObj(input)) throw new VentureError('Say what to change');
+    const found = await this.waiting(id, conversationId);
+    const changes = structuredClone(found.changes);
+    const files = structuredClone(found.source_files);
+    const keyOf = (key: unknown): number => {
+      const n = typeof key === 'string' && /^\d+$/.test(key) ? Number(key) : -1;
+      if (!changes[n]) throw new VentureError(`No item ${String(key)} on this card`);
+      return n;
+    };
+    const alsoUnticked: string[] = [];
+    for (const key of Array.isArray(input['exclude']) ? input['exclude'] : []) {
+      const n = keyOf(key);
+      alsoUnticked.push(...exclude(changes, n).filter(k => k !== String(n)));
+    }
+    for (const key of Array.isArray(input['include']) ? input['include'] : []) {
+      const c = changes[keyOf(key)]!;
+      for (const [pointer, kind] of [['goalRef', 'goal'], ['rockRef', 'rock']] as const) {
+        const parent = changes.find(d => d.kind === kind && d.ref !== undefined && d.ref === c.fields[pointer]);
+        if (parent?.excluded) throw new VentureError(`Tick its ${kind} "${String(parent.fields['title'] ?? '')}" first: it goes under it`);
+      }
+      delete c.excluded;
+    }
+    if (isObj(input['edits'])) {
+      for (const [key, fieldsIn] of Object.entries(input['edits'])) {
+        const c = changes[keyOf(key)]!;
+        if (!isObj(fieldsIn)) throw new VentureError(`The edits for item ${key} must be fields and values`);
+        for (const [field, value] of Object.entries(fieldsIn)) {
+          if (!EDITABLE[c.kind].includes(field)) throw new VentureError(`${field} of a ${c.kind} cannot be changed here`);
+          if (c.choices?.[field]) throw new VentureError(`${field} is a choice between the files: choose one of them, or type a value there`);
+          if (value === null || value === '') delete c.fields[field];
+          else if (typeof value === 'string' || typeof value === 'number') c.fields[field] = value;
+          else throw new VentureError(`${field} must be text or a number`);
+        }
+      }
+    }
+    if (isObj(input['settle'])) {
+      for (const [key, answers] of Object.entries(input['settle'])) {
+        const c = changes[keyOf(key)]!;
+        if (!isObj(answers)) throw new VentureError(`The answers for item ${key} must name the field`);
+        for (const [field, answer] of Object.entries(answers)) {
+          const options = c.choices?.[field];
+          if (!options) throw new VentureError(`There is no open choice about ${field} on item ${key}`);
+          let chosen: ChoiceOption;
+          if (isObj(answer) && typeof answer['option'] === 'number' && options[answer['option']]) chosen = options[answer['option']]!;
+          else if (isObj(answer) && (typeof answer['value'] === 'string' || typeof answer['value'] === 'number') && answer['value'] !== '') {
+            chosen = { value: typeof answer['value'] === 'string' ? words(answer['value'], field, 2000) : answer['value'], source: 'typed by the owner' };
+          } else throw new VentureError(`Choose one of the options for ${field}, or type a value`);
+          if (c.kind === 'vision') pathSet(c.fields['content'] as Record<string, unknown>, field, chosen.value);
+          else c.fields[field] = chosen.value;
+          c.settled = { ...(c.settled ?? {}), [field]: chosen };
+          delete c.choices![field];
+          if (Object.keys(c.choices!).length === 0) delete c.choices;
+        }
+      }
+    }
+    if (isObj(input['fileKinds'])) {
+      for (const [fileId, kind] of Object.entries(input['fileKinds'])) {
+        const file = files.find(f => f.fileId === fileId);
+        if (!file || !(FILE_KINDS as readonly unknown[]).includes(kind)) throw new VentureError('Name one of the proposal\'s files and one of: business plan, pro forma, other');
+        file.kind = kind as FileKind;
+      }
+    }
+    if (ticked(changes).length > 0) await this.run(found.node_id, withFirstOptions(ticked(changes)), 'rollback', files.length > 0 ? null : undefined);
+    const kept = await this.pool.query(
+      `UPDATE venture_proposals SET changes = $3, source_files = $4 WHERE id = $1 AND conversation_id = $2 AND status = 'pending' AND expires_at > now()`,
+      [id, conversationId, JSON.stringify(changes), JSON.stringify(files)]);
+    if (!kept.rowCount) throw new VentureError('That proposal is no longer waiting', 'conflict');
+    return { proposal: (await this.pending(conversationId))!, alsoUnticked };
+  }
+
+  /** Files the proposal's source files to its business without making any change. The proposal keeps waiting. */
+  async saveFiles(id: string, conversationId: string): Promise<{ filed: number; alreadyThere: number; business: string }> {
+    const found = await this.waiting(id, conversationId);
+    if (found.source_files.length === 0) throw new VentureError('This proposal was not made from attached files');
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const done = await this.file(client, found, conversationId);
+      await client.query('COMMIT');
+      return { ...done, business: found.business };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The proposal waiting in this chat by its id, or a conflict saying it is not. */
+  private async waiting(id: string, conversationId: string): Promise<Row> {
+    if (!isUuid(id)) throw new VentureError('Bad proposal id');
+    const { rows } = await this.pool.query<Row>(
       `SELECT ${ROW} FROM venture_proposals p JOIN venture_nodes n ON n.id = p.node_id
        WHERE p.id = $1 AND p.conversation_id = $2 AND p.status = 'pending' AND p.expires_at > now()`, [id, conversationId]);
-    const found = claimed.rows[0];
-    if (!found) throw new VentureError('That proposal is no longer waiting', 'conflict');
+    if (!rows[0]) throw new VentureError('That proposal is no longer waiting', 'conflict');
+    return rows[0];
+  }
+
+  /**
+   * Copies the proposal's source files from the chat to its business, with the kind the owner gave each. A file the
+   * business already keeps (the same bytes) is not stored twice; a file gone from the chat (its 7 days up) is skipped.
+   */
+  private async file(db: Pick<DbPool, 'query'>, found: Row, conversationId: string): Promise<{ filed: number; alreadyThere: number }> {
+    let filed = 0;
+    let alreadyThere = 0;
+    for (const f of found.source_files) {
+      const made = await db.query(
+        `INSERT INTO venture_files (node_id, filename, format, kind, bytes, sha256, text, pages, uploaded_from, proposal_id)
+         SELECT $1, c.filename, c.format, $2, c.bytes, c.sha256, c.text, c.pages, 'chat', $3 FROM chat_files c
+         WHERE c.id = $4 AND c.conversation_id = $5
+         ON CONFLICT (node_id, sha256) WHERE archived_at IS NULL DO NOTHING`,
+        [found.node_id, f.kind, found.id, f.fileId, conversationId]);
+      const exists = await db.query(`UPDATE chat_files SET status = 'filed' WHERE id = $1 AND conversation_id = $2 RETURNING id`, [f.fileId, conversationId]);
+      if (made.rowCount) filed += 1;
+      else if (exists.rowCount) alreadyThere += 1;
+    }
+    if (filed) this.logger.info({ nodeId: found.node_id, proposalId: found.id, filed }, 'ventures: files filed to a business');
+    return { filed, alreadyThere };
+  }
+
+  /** The owner's approval: every ticked change, or none, and the files it came from kept with the business. */
+  async apply(id: string, conversationId: string): Promise<{ applied: number; business: string; filed: number }> {
+    const found = await this.waiting(id, conversationId);
+    const making = ticked(found.changes);
+    if (making.length === 0) throw new VentureError('Nothing on the card is ticked. Tick what you want made, or discard the proposal.');
     // The owner, not the assistant, says which file is right: nothing is made while a choice is open.
     const open = openChoices(found.changes);
     if (open > 0) {
       throw new VentureError(`${open} ${open === 1 ? 'question is' : 'questions are'} still open where the files disagree. Choose a value on the card, or untick ${open === 1 ? 'that item' : 'those items'}, first.`, 'conflict');
     }
     let announced: Announced[];
+    let filed = 0;
     try {
       announced = await inOneTransaction(this.pool, async (shared) => {
         // Taken inside the transaction, so two presses of Apply cannot both go through.
         const taken = await shared.query(
           `UPDATE venture_proposals SET status = 'applied', decided_at = now() WHERE id = $1 AND status = 'pending' AND expires_at > now()`, [id]);
         if (!taken.rowCount) throw new VentureError('That proposal is no longer waiting', 'conflict');
-        return this.make(shared as DbPool, found.node_id, found.changes, found.source_files.length > 0 ? found.id : undefined);
+        const made = await this.make(shared as DbPool, found.node_id, making, found.source_files.length > 0 ? found.id : undefined);
+        // The files go with the changes: kept together, or neither.
+        filed = (await this.file(shared, found, conversationId)).filed;
+        return made;
       });
     } catch (err) {
       if (err instanceof VentureError) {
@@ -408,7 +584,7 @@ export class VentureProposalStore {
         this.logger.error({ err }, 'ventures: a task made from a proposal could not be announced');
       }
     }
-    return { applied: found.changes.length, business: found.business };
+    return { applied: making.length, business: found.business, filed };
   }
 
   private async run(nodeId: string, changes: ProposedChange[], outcome: 'commit' | 'rollback', importRef?: string | null): Promise<void> {
