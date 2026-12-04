@@ -139,7 +139,7 @@ export class MeetingStore {
         const made = await client.query<Row>(
           `INSERT INTO venture_meetings (node_id, kind, held_on, quarter_start) VALUES ($1, $2, $3, $4) RETURNING ${COLUMNS}`, [nodeId, k, today, quarter]);
         return meeting(made.rows[0]!);
-      });
+      }, 'meetings');
     } catch (err) {
       if (isUniqueViolation(err, OPEN_INDEX)) throw new VentureError(`A ${k} meeting is already open`, 'conflict');
       throw err;

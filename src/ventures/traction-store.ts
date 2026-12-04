@@ -11,7 +11,7 @@ import { isUuid } from '../util/uuid.js';
 import { VentureError } from './venture-error.js';
 import { day, words } from './vision-content.js';
 import { isQuarterStart, quarterOf, shiftQuarter, type Quarter } from './quarters.js';
-import { inLiveNode } from './node-tx.js';
+import { inLiveNode, type BusinessPart } from './node-tx.js';
 import { DateTime } from 'luxon';
 
 export const MAX_OPEN_GOALS = 60;
@@ -207,7 +207,7 @@ export class TractionStore {
         `INSERT INTO venture_goals (node_id, title, done_definition, owner, target_date, position) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${GOAL_COLUMNS}`,
         [nodeId, values.title, values.doneDefinition, values.owner, values.targetDate, next.rows[0]!.p]);
       return goal(made.rows[0]!);
-    });
+    }, 'goals');
   }
 
   async updateGoal(goalId: string, patch: GoalInput): Promise<Goal> {
@@ -252,7 +252,7 @@ export class TractionStore {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING ${ROCK_COLUMNS}`,
         [nodeId, goalId, text.title, text.doneDefinition, text.owner, company, start, due, next.rows[0]!.p]);
       return rock(made.rows[0]!);
-    });
+    }, 'rocks');
   }
 
   /** Change a rock. Its quarter is fixed: a rock that carries on is made again in the next quarter. */
@@ -326,7 +326,7 @@ export class TractionStore {
         await client.query(`UPDATE venture_rocks SET status = 'not_done', updated_at = now() WHERE id = $1`, [rockId]);
       }
       return { rock: rock(created), movedTasks: moved.rowCount ?? 0 };
-    });
+    }, 'rocks');
   }
 
   // -- tasks and to-dos -----------------------------------------------------------------------------------------
@@ -452,8 +452,8 @@ export class TractionStore {
   }
 
   /** Run a change in a transaction that holds the business's row, so changes to one business queue up and none lands on an archived one. */
-  private inNode<T>(nodeId: string, work: (client: Queryable, node: NodeRow) => Promise<T>): Promise<T> {
-    return inLiveNode(this.pool, nodeId, work);
+  private inNode<T>(nodeId: string, work: (client: Queryable, node: NodeRow) => Promise<T>, part?: BusinessPart): Promise<T> {
+    return inLiveNode(this.pool, nodeId, work, part);
   }
 }
 
