@@ -4719,3 +4719,20 @@ table.records-table tbody tr.active td { background: transparent; }
 .bud-savings { display: flex; flex-direction: column; gap: 8px; }
 .bud-savings-account { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .bud-savings-add { max-width: 280px; }
+
+/* Budget: one transaction split across categories. */
+.bud-txsplit { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.bud-txsplit p { margin: 0; }
+.bud-txsplit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-weight: 600; }
+.bud-txsplit-mode { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
+.bud-txsplit-rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bud-txsplit-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bud-txsplit-row .bud-combo { flex: 2 1 150px; }
+.bud-txsplit-value { flex: 0 0 96px; width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.bud-txsplit-note { flex: 1 1 120px; min-width: 0; }
+.bud-txsplit-cents { font-variant-numeric: tabular-nums; }
+.bud-txsplit-left { color: var(--app-destructive); }
+.bud-txsplit-shown { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.bud-txsplit-parts { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; font-size: 12px; }
+.bud-txsplit-parts li { display: contents; }
+.bud-txsplit-parts .bud-hint { grid-column: 1 / -1; margin: 0 0 2px; }

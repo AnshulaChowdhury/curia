@@ -3,7 +3,7 @@
 // The server computes the month's summary, so the console, the morning brief and the budget specialist show the same
 // numbers; nothing here recalculates spending. A 401 or 403 means "locked": the pages never show partial data.
 import { apiFetch } from '../api.js';
-import type { AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetComment, CommentPlace, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth, SavingsAccount, SavingsProgress, TransferChoice, TransferSide, TransferSuggestion } from './budget-utils.js';
+import type { SplitPart, AccountType, Approval, Approved, Suggested, BudgetCategory, BudgetComment, CommentPlace, BudgetLabel, BudgetSummary, LabelledAccount, FullPlan, CategoryKind, BudgetTrend, BudgetTxn, NetWorth, SavingsAccount, SavingsProgress, TransferChoice, TransferSide, TransferSuggestion } from './budget-utils.js';
 import { currentMonth } from './budget-utils.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
@@ -223,6 +223,12 @@ export function createBudgetClient(f: Fetcher = apiFetch) {
     approve: (items: Approval[]) => call<Approved>('/api/budget/transactions/approve', 'POST', { items }),
     loadRules: () => load<{ yaml: string }>(() => call<{ yaml: string }>('/api/budget/rules')),
     saveRules: (yaml: string) => call<{ changed: number }>('/api/budget/rules', 'PUT', { yaml }),
+    async split(transactionId: string, parts: SplitPart[]): Promise<void> {
+      await call(`/api/budget/transactions/${encodeURIComponent(transactionId)}/split`, 'PUT', { parts });
+    },
+    async unsplit(transactionId: string): Promise<void> {
+      await call(`/api/budget/transactions/${encodeURIComponent(transactionId)}/split`, 'DELETE');
+    },
     async categorise(transactionId: string, categoryId: string | null): Promise<void> {
       await call(`/api/budget/transactions/${encodeURIComponent(transactionId)}`, 'PATCH', { categoryId });
     },

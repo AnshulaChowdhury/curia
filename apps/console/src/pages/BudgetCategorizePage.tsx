@@ -1,15 +1,15 @@
 // The Categorize tab: transactions that still need a category, or a guess approved. The owner can ask the AI to suggest
 // categories; nothing it suggests is settled until approved here. Transfers between the owner's accounts are labelled
-// here too, from suggestions or by hand.
+// here too, from suggestions or by hand, and a transaction can be split across categories.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BudgetShell, BudgetGate } from './BudgetShell.js';
-import { ReconcileSection, type Transfers } from './ReconcilePanel.js';
+import { ReconcileSection, type Splits, type Transfers } from './ReconcilePanel.js';
 import { budgetClient, type BudgetLoad, type ReviewData } from './budget-data.js';
 import { approvalNotice, currentMonth, isMonth, suggestNotice, type Approval } from './budget-utils.js';
 
 export type CategorizeClient = Pick<typeof budgetClient, 'loadReview' | 'approve' | 'suggest'>
-  & Partial<Pick<typeof budgetClient, 'transferMatches' | 'labelTransfer' | 'removeTransfer' | 'confirmTransfers'>>;
+  & Partial<Pick<typeof budgetClient, 'transferMatches' | 'labelTransfer' | 'removeTransfer' | 'confirmTransfers' | 'split' | 'unsplit'>>;
 
 /** The month a link named, or this month. */
 export function monthFromSearch(search: string): string {
@@ -40,14 +40,14 @@ export function Categorize({ search, client = budgetClient }: { search: string; 
   }, [client]);
   useEffect(() => { setError(null); setNotice(null); void refresh(); }, [month, allMonths, everything, refresh]);
 
-  /** One change to transfer labels; the server's reason is shown when it refuses. */
-  async function changeTransfers(change: () => Promise<unknown>) {
+  /** One change to transfer labels or splits; the server's reason is shown when it refuses. */
+  async function change(save: () => Promise<unknown>, what: string) {
     setBusy(true); setError(null); setNotice(null);
     try {
-      await change();
+      await save();
     } catch (err) {
-      console.error('budget transfer failed', err);
-      setError(err instanceof Error ? err.message : 'Could not save that transfer.');
+      console.error(`budget ${what} failed`, err);
+      setError(err instanceof Error ? err.message : `Could not save that ${what}.`);
     }
     // Read again either way: a refusal can mean the list is out of date.
     await refresh();
@@ -86,16 +86,21 @@ export function Categorize({ search, client = budgetClient }: { search: string; 
   const transfers: Transfers | undefined = current?.transfers && {
     ...current.transfers,
     loadMatches,
-    onLabel: (id, choice) => void changeTransfers(() => client.labelTransfer!(id, choice)),
-    onRemove: id => void changeTransfers(() => client.removeTransfer!(id)),
-    onConfirm: items => void changeTransfers(() => client.confirmTransfers!(items)),
+    onLabel: (id, choice) => void change(() => client.labelTransfer!(id, choice), 'transfer'),
+    onRemove: id => void change(() => client.removeTransfer!(id), 'transfer'),
+    onConfirm: items => void change(() => client.confirmTransfers!(items), 'transfer'),
   };
+  const split = client.split, unsplit = client.unsplit;
+  const splits: Splits | undefined = split && unsplit ? {
+    onSplit: (id, parts) => void change(() => split(id, parts), 'split'),
+    onUnsplit: id => void change(() => unsplit(id), 'split'),
+  } : undefined;
   return (
     <>
       <BudgetGate load={load} />
       {data && (
         <ReconcileSection month={month} allMonths={allMonths} busy={busy || suggesting} suggesting={suggesting} error={error} notice={notice}
-          data={current} onMonth={setMonth} onAllMonths={setAllMonths} everything={everything} onEverything={setEverything} transfers={transfers}
+          data={current} onMonth={setMonth} onAllMonths={setAllMonths} everything={everything} onEverything={setEverything} transfers={transfers} splits={splits}
           onSuggest={() => void suggest()} onApprove={items => void approve(items)}
           onCategorise={(id, categoryId, remember) => void approve([{ id, categoryId, remember }])} />
       )}

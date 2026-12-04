@@ -57,6 +57,34 @@ export interface BudgetTxn {
   remember?: boolean;
   /** Set when labelled a transfer: the other account (null: outside these accounts) and the other side, where stored. */
   transfer?: { account: string | null; peerId: string | null } | null;
+  /** Set when split across categories (categoryId is then null): the parts, which add up to the amount. */
+  split?: SplitPart[] | null;
+}
+
+/** One category's part of a split transaction, of the transaction's sign. */
+export interface SplitPart { categoryId: string; amountCents: number; note: string }
+
+/** The most parts the server takes for one transaction. */
+export const MAX_SPLIT_PARTS = 20;
+
+/** A percentage as typed: up to two decimals, more than 0 and at most 100. In hundredths of a percent; null when not one. */
+export function parsePercent(input: string): number | null {
+  const s = input.trim().replace(/%$/, '').trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const [whole = '0', frac = ''] = s.split('.');
+  const hundredths = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
+  return hundredths > 0 && hundredths <= 10000 ? hundredths : null;
+}
+
+/**
+ * Shares of a whole number of cents by percentages (in hundredths of a percent), which must add up to exactly 100%. Each
+ * share is rounded to the cent and the last takes what rounding leaves, so the shares always add up to the total. Null
+ * when the percentages do not add up to 100%.
+ */
+export function centsByPercent(totalCents: number, hundredths: number[]): number[] | null {
+  if (hundredths.reduce((n, h) => n + h, 0) !== 10000) return null;
+  const shares = hundredths.slice(0, -1).map(h => Math.round((totalCents * h) / 10000));
+  return [...shares, totalCents - shares.reduce((n, c) => n + c, 0)];
 }
 
 /** A stored transaction that is, or could be, the other side of a transfer. */
