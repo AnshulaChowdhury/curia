@@ -299,6 +299,8 @@ export interface ToolContext {
   budgetCommenter?: import('../budget/comment-store.js').BudgetCommenter;
   /** Transaction splits: propose them only; the owner approves (ADR-095) — for skills declaring 'budgetSplitter'. */
   budgetSplitter?: import('../budget/split-proposals.js').BudgetSplitter;
+  /** Projects: read a business's plan and scorecard, and propose changes the owner applies (ADR-096) — for skills declaring 'venturesAssistant'. */
+  venturesAssistant?: import('../ventures/assistant/reader.js').VenturesAssistant;
   /** Budget proposals — available to skills declaring 'budgetProposer' in capabilities.
    *  Writes a proposal of category changes for the owner to approve (ADR-067). It cannot apply one or change a budget. */
   budgetProposer?: import('../budget/proposal-store.js').BudgetProposer;

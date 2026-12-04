@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const chat = vi.hoisted(() => ({ send: vi.fn(async () => {}), sessions: 0 }));
+const chat = vi.hoisted(() => ({ send: vi.fn(async () => {}), sessions: 0, waiting: null as unknown }));
 vi.mock('./useChatSession.js', () => ({
   useChatSession: () => {
     chat.sessions += 1;
@@ -15,14 +15,16 @@ vi.mock('./useChatSession.js', () => ({
   },
 }));
 
+vi.mock('./venture-proposal-client.js', () => ({ ventureProposalClient: { pending: async () => chat.waiting, apply: vi.fn(), discard: vi.fn() } }));
+
 import { SideChat, useSidePanel } from './SideChat.js';
-import { ProjectsChat, PROJECTS_ASSISTANT } from './ProjectsChat.js';
+import { ProjectsAssistant, PROJECTS_ASSISTANT } from './ProjectsAssistant.js';
 
 const wide = (yes: boolean) => { window.matchMedia = ((query: string) => ({ matches: yes && query === '(min-width: 1200px)' })) as never; };
 
 let root: Root | null = null;
 let host: HTMLElement;
-beforeEach(() => { vi.clearAllMocks(); chat.sessions = 0; window.sessionStorage.clear(); wide(true); });
+beforeEach(() => { vi.clearAllMocks(); chat.sessions = 0; chat.waiting = null; window.sessionStorage.clear(); wide(true); });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ''; });
 
 function render(ui: ReactElement) {
@@ -120,9 +122,11 @@ describe('SideChat', () => {
   });
 });
 
-describe('ProjectsChat', () => {
-  it('puts the assistant beside the page and sends what the owner writes', async () => {
-    render(<ProjectsChat><p>Rocks</p></ProjectsChat>);
+describe('ProjectsAssistant', () => {
+  const page = (text: string) => (version: number) => <p data-version={version}>{text}</p>;
+
+  it('puts the assistant beside the page and sends what the owner writes, naming the business on screen', async () => {
+    await act(async () => render(<ProjectsAssistant nodeId="n1">{page('Rocks')}</ProjectsAssistant>));
     expect(host.querySelector(`aside[aria-label="${PROJECTS_ASSISTANT}"] h2`)!.textContent).toBe(PROJECTS_ASSISTANT);
     await act(async () => {
       const box = host.querySelector('aside textarea[aria-label="Message"]') as HTMLTextAreaElement;
@@ -130,22 +134,22 @@ describe('ProjectsChat', () => {
       box.dispatchEvent(new Event('input', { bubbles: true }));
       box.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(chat.send).toHaveBeenCalledWith('What are my rocks this quarter?');
+    expect(chat.send).toHaveBeenCalledWith('[On the Projects page, business id n1]\nWhat are my rocks this quarter?');
   });
 
-  it('opens no chat while the panel is closed', () => {
+  it('says a proposal is waiting even while the panel is closed', async () => {
     wide(false);
-    render(<ProjectsChat><p>Rocks</p></ProjectsChat>);
-    expect(chat.sessions).toBe(0);
-    click('Ask the projects assistant');
-    expect(chat.sessions).toBeGreaterThan(0);
+    chat.waiting = { id: 'p1', nodeId: 'n1', business: 'Acme', summary: '', expiresAt: '', changes: [{ key: '0', kind: 'todo', title: 'Call', detail: 'owner' }] };
+    await act(async () => render(<ProjectsAssistant nodeId="n1">{page('Rocks')}</ProjectsAssistant>));
+    expect(host.querySelector('aside')).toBeNull();
+    expect(button('Review proposed changes')).toBeDefined();
   });
 
-  it('stays hidden on the next Projects tab once the owner hides it', () => {
-    render(<ProjectsChat><p>Vision</p></ProjectsChat>);
+  it('stays hidden on the next Projects tab once the owner hides it', async () => {
+    await act(async () => render(<ProjectsAssistant nodeId="n1">{page('Vision')}</ProjectsAssistant>));
     click('Hide');
     act(() => root!.unmount());
-    render(<ProjectsChat><p>Rocks</p></ProjectsChat>);
+    await act(async () => render(<ProjectsAssistant nodeId="n1">{page('Rocks')}</ProjectsAssistant>));
     expect(host.querySelector('aside')).toBeNull();
     expect(button('Ask the projects assistant')).toBeDefined();
   });

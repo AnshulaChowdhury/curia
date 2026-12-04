@@ -1,0 +1,174 @@
+// What the projects assistant proposes, against real Postgres (ADR-096): a proposal is tried out when made, applying makes
+// every change or none, a stale proposal is refused, and one waits per chat. Skips without DATABASE_URL.
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import pg from 'pg';
+import pino from 'pino';
+import { EventBus } from '../../src/bus/bus.js';
+import type { Logger } from '../../src/logger.js';
+import { TaskRepo } from '../../src/db/task-repo.js';
+import { NodeStore } from '../../src/ventures/node-store.js';
+import { TractionStore } from '../../src/ventures/traction-store.js';
+import { IssueStore } from '../../src/ventures/issue-store.js';
+import { ScorecardStore } from '../../src/ventures/scorecard-store.js';
+import { VentureProposalStore } from '../../src/ventures/assistant/proposal-store.js';
+import { VentureError } from '../../src/ventures/venture-error.js';
+import { requireCuriaTestDatabase } from './require-test-db.js';
+
+const { Pool } = pg;
+const DATABASE_URL = process.env.DATABASE_URL;
+const describeIf = DATABASE_URL ? describe : describe.skip;
+const logger: Logger = pino({ level: 'silent' });
+const CHAT = 'chat-aaaaaaaa-0001';
+const OTHER_CHAT = 'chat-aaaaaaaa-0002';
+
+describeIf('projects: proposals from the assistant', () => {
+  let pool: pg.Pool;
+  let nodes: NodeStore;
+  let traction: TractionStore;
+  let issues: IssueStore;
+  let scorecards: ScorecardStore;
+  let proposals: VentureProposalStore;
+  let taskRepo: TaskRepo;
+
+  const wipe = async () => {
+    await pool.query(`DELETE FROM tasks WHERE id IN (SELECT l.task_id FROM venture_task_links l JOIN venture_nodes n ON n.id = l.node_id WHERE n.name LIKE 'P-%')`);
+    await pool.query(`DELETE FROM venture_nodes WHERE name LIKE 'P-%'`);
+  };
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: DATABASE_URL });
+    await requireCuriaTestDatabase(pool);
+    taskRepo = new TaskRepo(pool, new EventBus(logger), logger, 'UTC');
+    nodes = new NodeStore(pool);
+    traction = new TractionStore(pool, taskRepo, 'UTC');
+    issues = new IssueStore(pool);
+    scorecards = new ScorecardStore(pool, issues, 'UTC');
+    proposals = new VentureProposalStore(pool, taskRepo, logger, 'UTC');
+  });
+  beforeEach(wipe);
+  afterAll(async () => { await wipe(); await pool.end(); });
+
+  const biz = (name: string) => nodes.create({ name: `P-${name}` });
+  const counts = async (nodeId: string) => {
+    const one = async (sql: string) => (await pool.query<{ n: number }>(sql, [nodeId])).rows[0]!.n;
+    return {
+      goals: await one('SELECT count(*)::int AS n FROM venture_goals WHERE node_id = $1'),
+      rocks: await one('SELECT count(*)::int AS n FROM venture_rocks WHERE node_id = $1'),
+      tasks: await one('SELECT count(*)::int AS n FROM venture_task_links WHERE node_id = $1'),
+      issues: await one('SELECT count(*)::int AS n FROM venture_issues WHERE node_id = $1'),
+      measurables: await one('SELECT count(*)::int AS n FROM venture_measurables WHERE node_id = $1'),
+    };
+  };
+  const quarter = async (nodeId: string) => (await traction.traction(nodeId)).quarter.start;
+
+  const everything = async (nodeId: string) => [
+    { kind: 'goal', ref: 'g', title: 'Reach steady monthly sales', owner: 'owner', targetDate: '2027-12-31' },
+    { kind: 'rock', ref: 'r', title: 'Launch the new price list', owner: 'owner', quarterStart: await quarter(nodeId), goalRef: 'g' },
+    { kind: 'task', title: 'Draft the price list', owner: 'curia', rockRef: 'r' },
+    { kind: 'task', title: 'Agree the goal with the team', owner: 'owner', goalRef: 'g' },
+    { kind: 'todo', title: 'Book the printer', owner: 'owner' },
+    { kind: 'issue', title: 'Deliveries keep running late', horizon: 'short_term', detail: 'Three this month' },
+    { kind: 'measurable', name: 'Orders shipped', unit: 'count', owner: 'owner' },
+  ];
+
+  it('holds a proposal without changing the plan, and applies every change in it, in order, when the owner says yes', async () => {
+    const b = await biz('Apply');
+    const made = await proposals.propose(CHAT, b.id, 'A first quarter', await everything(b.id));
+    expect(made).toMatchObject({ changes: 7, business: 'P-Apply' });
+    expect(await counts(b.id)).toEqual({ goals: 0, rocks: 0, tasks: 0, issues: 0, measurables: 0 });
+
+    const waiting = await proposals.pending(CHAT);
+    expect(waiting).toMatchObject({ id: made.id, nodeId: b.id, business: 'P-Apply', summary: 'A first quarter' });
+    expect(waiting!.changes.map(c => c.kind)).toEqual(['goal', 'rock', 'task', 'task', 'todo', 'issue', 'measurable']);
+
+    expect(await proposals.apply(made.id, CHAT)).toEqual({ applied: 7, business: 'P-Apply' });
+    expect(await counts(b.id)).toEqual({ goals: 1, rocks: 1, tasks: 3, issues: 1, measurables: 1 });
+    const plan = await traction.traction(b.id);
+    expect(plan.rocks[0]!.goalId).toBe(plan.goals[0]!.id);
+    expect(plan.tasks.map(t => t.title).sort()).toEqual(['Agree the goal with the team', 'Draft the price list']);
+    expect((await issues.list(b.id))[0]).toMatchObject({ raisedBy: 'curia', source: 'manual' });
+    // Tasks made from a proposal are manual-only like any other: nothing wakes them (ADR-086).
+    const flags = await pool.query<{ manual_only: boolean }>(`SELECT t.manual_only FROM tasks t JOIN venture_task_links l ON l.task_id = t.id WHERE l.node_id = $1`, [b.id]);
+    expect(flags.rows).toHaveLength(3);
+    expect(flags.rows.every(r => r.manual_only)).toBe(true);
+    expect(await proposals.pending(CHAT)).toBeNull();
+    // A second press finds nothing waiting and changes nothing more.
+    await expect(proposals.apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    expect((await counts(b.id)).goals).toBe(1);
+  });
+
+  it('refuses a proposal that cannot be applied, when it is made, and keeps nothing', async () => {
+    const b = await biz('Dry');
+    const bad = [{ kind: 'goal', title: 'Fine', owner: 'owner', targetDate: '2027-12-31' }, { kind: 'todo', title: '', owner: 'owner' }];
+    await expect(proposals.propose(CHAT, b.id, '', bad)).rejects.toBeInstanceOf(VentureError);
+    expect(await counts(b.id)).toEqual({ goals: 0, rocks: 0, tasks: 0, issues: 0, measurables: 0 });
+    expect(await proposals.pending(CHAT)).toBeNull();
+    const rows = await pool.query(`SELECT 1 FROM tasks WHERE title = 'Fine'`);
+    expect(rows.rowCount).toBe(0);
+  });
+
+  it('trying a proposal out leaves nothing behind: no goal, no task, no event', async () => {
+    const b = await biz('Nothing');
+    const announce = vi.spyOn(taskRepo, 'announceManualTask');
+    await proposals.propose(CHAT, b.id, '', [{ kind: 'goal', title: 'A', owner: 'owner', targetDate: '2027-12-31' }, { kind: 'todo', title: 'B', owner: 'owner' }]);
+    expect(await counts(b.id)).toEqual({ goals: 0, rocks: 0, tasks: 0, issues: 0, measurables: 0 });
+    expect(announce).not.toHaveBeenCalled();
+    const [{ id }] = [(await pool.query<{ id: string }>(`SELECT id FROM venture_proposals WHERE conversation_id = $1`, [CHAT])).rows[0]!];
+    await proposals.apply(id, CHAT);
+    expect(announce).toHaveBeenCalledTimes(1);
+    announce.mockRestore();
+  });
+
+  it('makes none of the changes when one fails at apply time', async () => {
+    const b = await biz('Stale');
+    const goal = await traction.createGoal(b.id, { title: 'Existing', owner: 'owner', targetDate: '2027-12-31' });
+    const made = await proposals.propose(CHAT, b.id, '', [
+      { kind: 'todo', title: 'First', owner: 'owner' },
+      { kind: 'task', title: 'Under the goal', owner: 'owner', goalId: goal.id },
+      { kind: 'issue', title: 'Something', owner: 'owner', horizon: 'short_term' },
+    ]);
+    // Between the card and the yes, the goal is put away: the task under it can no longer be made.
+    await traction.updateGoal(goal.id, { status: 'dropped' });
+    await expect(proposals.apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict', message: expect.stringContaining('Nothing was changed') });
+    expect(await counts(b.id)).toEqual({ goals: 1, rocks: 0, tasks: 0, issues: 0, measurables: 0 });
+    // It is still waiting, so the owner can discard it.
+    expect(await proposals.pending(CHAT)).not.toBeNull();
+    await proposals.discard(made.id, CHAT);
+    expect(await proposals.pending(CHAT)).toBeNull();
+    await expect(proposals.discard(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+  });
+
+  it('refuses to apply to a business that has been archived since', async () => {
+    const b = await biz('Archived');
+    const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'todo', title: 'Later', owner: 'owner' }]);
+    await nodes.archive(b.id);
+    await expect(proposals.apply(made.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    expect(await counts(b.id)).toMatchObject({ tasks: 0 });
+  });
+
+  it('keeps one proposal per chat, and answers only in the chat it was made in', async () => {
+    const b = await biz('Chats');
+    const first = await proposals.propose(CHAT, b.id, 'first', [{ kind: 'todo', title: 'One', owner: 'owner' }]);
+    const second = await proposals.propose(CHAT, b.id, 'second', [{ kind: 'todo', title: 'Two', owner: 'owner' }]);
+    expect((await proposals.pending(CHAT))!.id).toBe(second.id);
+    await expect(proposals.apply(first.id, CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    await expect(proposals.apply(second.id, OTHER_CHAT)).rejects.toMatchObject({ kind: 'conflict' });
+    expect(await proposals.pending(OTHER_CHAT)).toBeNull();
+    await proposals.apply(second.id, CHAT);
+    expect((await traction.todos(b.id)).map(t => t.title)).toEqual(['Two']);
+  });
+
+  it('will not put a task under a goal or rock of another business', async () => {
+    const mine = await biz('Mine');
+    const theirs = await biz('Theirs');
+    const goal = await traction.createGoal(theirs.id, { title: 'Theirs', owner: 'owner', targetDate: '2027-12-31' });
+    await expect(proposals.propose(CHAT, mine.id, '', [{ kind: 'task', title: 'Sneaky', owner: 'owner', goalId: goal.id }])).rejects.toThrow(/another business/);
+  });
+
+  it('rejects unknown kinds, a ref used before it is made, and too many changes', async () => {
+    const b = await biz('Shapes');
+    await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'vision', title: 'x' }])).rejects.toThrow(/kind must be one of/);
+    await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'task', title: 'x', owner: 'owner', rockRef: 'later' }, { kind: 'rock', ref: 'later', title: 'y', owner: 'owner', quarterStart: '2027-01-01' }])).rejects.toThrow(/proposed earlier/);
+    await expect(proposals.propose(CHAT, b.id, '', Array.from({ length: 26 }, () => ({ kind: 'todo', title: 't', owner: 'owner' })))).rejects.toThrow(/at most 25/);
+    expect(scorecards).toBeDefined();
+  });
+});

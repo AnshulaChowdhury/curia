@@ -19,7 +19,7 @@ export const RULES_REQUEST = 'Look at my budget transactions that no categorisat
 export const BUDGET_ASSISTANT = 'Budget assistant';
 
 /** "yes" approves the one proposal that can be applied; with none or several it is just a message to the assistant. */
-function approveOrSend(text: string, ready: Array<() => Promise<void>>, send: (text: string) => Promise<void>) {
+export function approveOrSend(text: string, ready: Array<() => Promise<void>>, send: (text: string) => Promise<void>) {
   if (ready.length === 1 && isApproval(text)) void ready[0]!();
   else void send(text);
 }

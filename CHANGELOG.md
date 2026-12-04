@@ -17,6 +17,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 - **Business plan import plan** — design for setting up a business from an attached plan and pro forma.
 - **Projects assistant panel** — chat with the assistant beside every Projects page, open or hidden as you left it.
+- **Project Manager** — proposes goals, rocks, tasks, issues and measurables; you apply all or none. (ADR-096)
 - **Split transactions** — divide one budget transaction across categories; every total counts each part. (ADR-093)
 - **Split company expenses** — each company-expense part of a split transaction gets its own report line. (ADR-094)
 - **Assistant split proposals** — the budget assistant reads splits and proposes them for your “yes”. (ADR-095)

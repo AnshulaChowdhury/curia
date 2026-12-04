@@ -19,6 +19,7 @@ import { ventureTractionRoutes } from '../../../../src/channels/http/routes/vent
 import { ventureIssueRoutes } from '../../../../src/channels/http/routes/ventures-issues.js';
 import { ventureScorecardRoutes } from '../../../../src/channels/http/routes/ventures-scorecard.js';
 import { ventureMetricRoutes } from '../../../../src/channels/http/routes/ventures-metrics.js';
+import { ventureProposalRoutes } from '../../../../src/channels/http/routes/ventures-proposals.js';
 import { ventureMeetingRoutes } from '../../../../src/channels/http/routes/ventures-meetings.js';
 import type { Logger } from '../../../../src/logger.js';
 import type { SessionStore } from '../../../../src/channels/http/session-auth.js';
@@ -60,9 +61,10 @@ describe('console API authentication', () => {
     await app.register(ventureScorecardRoutes, { ...shared, scorecard: {} as never });
     await app.register(ventureMeetingRoutes, { ...shared, meetings: {} as never });
     await app.register(ventureMetricRoutes, { ...shared, metrics: {} as never, runner: {} as never });
+    await app.register(ventureProposalRoutes, { ...shared, proposals: {} as never });
     await app.ready();
 
-    expect(routes.length).toBeGreaterThanOrEqual(133);
+    expect(routes.length).toBeGreaterThanOrEqual(136);
     for (const { method, url } of routes) {
       expect(bypassesBearerAuth(url), url).toBe(true);
       const res = await app.inject({

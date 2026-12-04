@@ -5,7 +5,7 @@ import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
 import type { VentureLoad } from './venture-data.js';
-import { ProjectsChat } from './chat/ProjectsChat.js';
+import { ProjectsAssistant } from './chat/ProjectsAssistant.js';
 import '../styles/projects.css';
 
 export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'data';
@@ -61,7 +61,7 @@ export function ProjectsShell({ active, nodeId, children }: { active: ProjectsTa
           </nav>
           <div className="ven-scroll">
             <div className="ven-body">
-              <ProjectsChat>{children}</ProjectsChat>
+              <ProjectsAssistant nodeId={nodeId}>{version => <div key={version}>{children}</div>}</ProjectsAssistant>
             </div>
           </div>
         </main>

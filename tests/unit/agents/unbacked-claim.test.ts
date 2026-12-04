@@ -43,6 +43,19 @@ async function turn(replies: unknown[], over: { guidance?: boolean; tools?: Tool
   return { sent, chat, invoke, history };
 }
 
+describe('projects claims (ADR-096)', () => {
+  it('catches a claim that the projects specialist acted or that a card is there', () => {
+    for (const reply of ['The projects specialist has added three rocks for Q1.', 'The Project Manager has set up your goals.', 'You should see a rock proposal card: press Apply to confirm.']) {
+      expect(claimsUnbackedBudgetWork(reply), reply).toBe(true);
+    }
+  });
+  it('leaves ordinary talk about goals and rocks alone', () => {
+    for (const reply of ['Your rocks this quarter are the website and hiring.', 'Shall I ask the projects specialist to propose them?', 'Shall I ask the Project Manager to propose them?']) {
+      expect(claimsUnbackedBudgetWork(reply), reply).toBe(false);
+    }
+  });
+});
+
 describe('claimsUnbackedWork', () => {
   it('catches replies that say work was handed on or done', () => {
     for (const reply of [

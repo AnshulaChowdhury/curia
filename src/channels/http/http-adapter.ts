@@ -45,6 +45,8 @@ import { ventureIssueRoutes } from './routes/ventures-issues.js';
 import { IssueStore } from '../../ventures/issue-store.js';
 import { ventureScorecardRoutes } from './routes/ventures-scorecard.js';
 import { ventureMetricRoutes } from './routes/ventures-metrics.js';
+import { ventureProposalRoutes } from './routes/ventures-proposals.js';
+import { VentureProposalStore } from '../../ventures/assistant/proposal-store.js';
 import { MetricStore } from '../../ventures/metrics/metric-store.js';
 import { MetricRunner } from '../../ventures/metrics/metric-runner.js';
 import { QuickBooksConnector } from '../../ventures/metrics/quickbooks.js';
@@ -756,6 +758,10 @@ export class HttpAdapter implements Channel {
         const scorecard = new ScorecardStore(pool, issueStore, this.config.timezone ?? 'UTC', this.metricStore);
         await this.app.register(ventureScorecardRoutes, { logger, scorecard, webAppBootstrapSecret, sessions });
         // The weekly meeting (ADR-090) reads the scorecard, rocks, to-dos and issues, and changes none of them.
+        // What the assistant proposes waits for the owner's answer here (ADR-096).
+        await this.app.register(ventureProposalRoutes, {
+          logger, proposals: new VentureProposalStore(pool, this.config.taskRepo, logger, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
+        });
         await this.app.register(ventureMeetingRoutes, {
           logger, meetings: new MeetingStore(pool, scorecard, traction, this.config.timezone ?? 'UTC'), webAppBootstrapSecret, sessions,
         });
