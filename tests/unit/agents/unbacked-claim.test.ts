@@ -196,3 +196,28 @@ describe('a specialist\'s tool calls name the chat that delegated', () => {
     }
   });
 });
+
+describe('pro forma claims (ADR-099)', () => {
+  it('catches a reply that says a pro forma is ready or built when the Project Manager was never asked', () => {
+    for (const reply of [
+      'The pro forma is ready to view on the Projects page under Moonray Coffee. Want me to tweak any assumptions or add additional scenarios?',
+      'The pro forma is ready to view on the Projects page under Moonray Coffee.',
+      "I've built a three-year pro forma for Moonray Coffee from the business plan.",
+      'Your pro forma has been created with monthly figures for 2027.',
+      "It's ready to view on the Projects tab.",
+    ]) {
+      expect(claimsUnbackedBudgetWork(reply), reply).toBe(true);
+    }
+  });
+  it('leaves questions, offers, denials and routing alone', () => {
+    for (const reply of [
+      'Shall I ask the Project Manager to build a pro forma for Moonray Coffee?',
+      'There is no pro forma for Moonray Coffee yet.',
+      "The pro forma isn't ready until you adopt the draft.",
+      'A pro forma shows revenue, costs and cash for each month.',
+      'Once the Project Manager proposes it, the pro forma will be on the card.',
+    ]) {
+      expect(claimsUnbackedBudgetWork(reply), reply).toBe(false);
+    }
+  });
+});
