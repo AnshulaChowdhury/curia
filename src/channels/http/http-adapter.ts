@@ -48,6 +48,8 @@ import { ventureMetricRoutes } from './routes/ventures-metrics.js';
 import { ventureProposalRoutes } from './routes/ventures-proposals.js';
 import { chatFileRoutes } from './routes/chat-files.js';
 import { ventureFileRoutes } from './routes/ventures-files.js';
+import { ventureProFormaRoutes } from './routes/ventures-pro-forma.js';
+import { ProFormaStore } from '../../ventures/pro-forma/pro-forma-store.js';
 import { VentureFileStore } from '../../ventures/file-store.js';
 import { ChatFileStore } from '../../chat-files/chat-file-store.js';
 import { VentureProposalStore } from '../../ventures/assistant/proposal-store.js';
@@ -754,6 +756,8 @@ export class HttpAdapter implements Channel {
       await this.app.register(chatFileRoutes, { logger, files: new ChatFileStore(pool, logger), webAppBootstrapSecret, sessions });
       // A business's own files, on its Files tab (ADR-097).
       await this.app.register(ventureFileRoutes, { logger, files: new VentureFileStore(pool), webAppBootstrapSecret, sessions });
+      // A business's pro forma: assumptions, the three statements built from them, and the workbook (ADR-099).
+      await this.app.register(ventureProFormaRoutes, { logger, proForma: new ProFormaStore(pool), webAppBootstrapSecret, sessions });
       if (this.config.taskRepo) {
         const traction = new TractionStore(pool, this.config.taskRepo, this.config.timezone ?? 'UTC');
         await this.app.register(ventureTractionRoutes, { logger, traction, webAppBootstrapSecret, sessions });

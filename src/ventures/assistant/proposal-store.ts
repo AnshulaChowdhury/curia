@@ -21,9 +21,12 @@ import { IssueStore } from '../issue-store.js';
 import { ScorecardStore } from '../scorecard-store.js';
 import { VisionStore } from '../vision-store.js';
 import { emptyVision, words, type VisionContent } from '../vision-content.js';
+import { ProFormaStore, cleanProForma } from '../pro-forma/pro-forma-store.js';
+import { buildStatements } from '../pro-forma/engine.js';
+import { calibrate, type Calibration } from '../pro-forma/calibration.js';
 
 export const MAX_CHANGES = 60;
-export const KINDS = ['goal', 'rock', 'task', 'todo', 'issue', 'measurable', 'vision'] as const;
+export const KINDS = ['goal', 'rock', 'task', 'todo', 'issue', 'measurable', 'vision', 'pro_forma'] as const;
 export type ChangeKind = (typeof KINDS)[number];
 export const PERIODS = ['weekly', 'monthly', 'quarterly', 'yearly'] as const;
 export const FILE_KINDS = ['business_plan', 'pro_forma', 'other'] as const;
@@ -62,6 +65,8 @@ export interface ChangeView {
   excluded?: true;
   /** The fields the owner can change on the card, as they stand. */
   editable: Record<string, string | number>;
+  /** For a pro forma: how the model built from the proposed assumptions compares with the uploaded one's totals. */
+  calibration?: Calibration;
 }
 export interface VentureProposal {
   id: string; nodeId: string; business: string; summary: string; changes: ChangeView[]; sourceFiles: SourceFile[];
@@ -72,7 +77,7 @@ export interface VentureProposal {
 
 /** The slice of the assistant's reach that a tool may use: it can propose and nothing more. */
 export interface VentureProposer {
-  propose(conversationId: string, nodeId: string, summary: unknown, changes: unknown, sourceFiles?: unknown): Promise<{ id: string; changes: number; business: string; openChoices: number }>;
+  propose(conversationId: string, nodeId: string, summary: unknown, changes: unknown, sourceFiles?: unknown): Promise<{ id: string; changes: number; business: string; openChoices: number; calibration?: Calibration }>;
 }
 
 type Tasks = Pick<TaskRepo, 'createManualTask' | 'announceManualTask' | 'updateTask' | 'reopenTask'>;
@@ -87,6 +92,7 @@ const FIELDS: Record<ChangeKind, readonly string[]> = {
   issue: ['title', 'horizon', 'detail'],
   measurable: ['name', 'unit', 'currency', 'direction', 'target', 'targetHigh', 'owner', 'summable', 'timeAgg'],
   vision: ['content', 'mode', 'sections'],
+  pro_forma: ['assumptions', 'targets'],
 };
 const REF = /^[A-Za-z0-9_-]{1,40}$/;
 
@@ -106,6 +112,7 @@ const CHOICE_FIELDS: Record<ChangeKind, readonly string[]> = {
   issue: ['title', 'detail'],
   measurable: ['target', 'targetHigh'],
   vision: VISION_FIELDS,
+  pro_forma: [],
 };
 /** Figures that must say where they came from when the proposal was made from files. */
 const FIGURES: Partial<Record<ChangeKind, readonly string[]>> = {
@@ -165,6 +172,11 @@ export function readChanges(input: unknown, fromFiles = false): ProposedChange[]
     const k = kind as ChangeKind;
     const fields = Object.fromEntries(FIELDS[k].flatMap(f => (raw[f] !== undefined && raw[f] !== null ? [[f, raw[f]]] : [])));
     const change: ProposedChange = { kind: k, fields };
+    if (k === 'pro_forma') {
+      // Checked now with the store's own rules, so a card is never shown for assumptions it would refuse.
+      cleanProForma(fields['assumptions'], fields['targets']);
+      fields['targets'] = fields['targets'] ?? [];
+    }
     if (k === 'vision') {
       if (!isObj(fields['content'])) throw new VentureError(`Change ${i + 1}: a vision change needs its content`);
       const mode = fields['mode'] ?? 'fill_empty';
@@ -219,6 +231,7 @@ export function readChanges(input: unknown, fromFiles = false): ProposedChange[]
     return change;
   });
   if (changes.filter(c => c.kind === 'vision').length > 1) throw new VentureError('Propose at most one vision change at a time');
+  if (changes.filter(c => c.kind === 'pro_forma').length > 1) throw new VentureError('Propose at most one pro forma at a time');
   return changes;
 }
 
@@ -235,6 +248,7 @@ export const EDITABLE: Record<ChangeKind, readonly string[]> = {
   issue: ['title', 'horizon', 'detail'],
   measurable: ['name', 'target', 'targetHigh'],
   vision: [],
+  pro_forma: [],
 };
 
 /** The changes the owner left ticked, with their places in the full list. */
@@ -318,7 +332,14 @@ export function describe(c: ProposedChange, index: number): ChangeView {
     ...(c.choices ? { choices: Object.entries(c.choices).map(([field, options]) => ({ field, options })) } : {}),
     ...(c.settled ? { settled: Object.entries(c.settled).map(([field, chosen]) => ({ field, ...chosen })) } : {}),
     ...(c.excluded ? { excluded: true as const } : {}),
+    ...(c.kind === 'pro_forma' ? proFormaCheck(c) : {}),
   };
+}
+
+/** The pro forma the assumptions build, against the uploaded one's totals: worked out here, in code, every time. */
+export function proFormaCheck(c: ProposedChange): { calibration?: Calibration } {
+  const { assumptions, targets } = cleanProForma(c.fields['assumptions'], c.fields['targets']);
+  return targets.length ? { calibration: calibrate(buildStatements(assumptions), targets) } : {};
 }
 
 function line(c: ProposedChange): Pick<ChangeView, 'kind' | 'title' | 'detail'> {
@@ -332,6 +353,14 @@ function line(c: ProposedChange): Pick<ChangeView, 'kind' | 'title' | 'detail'> 
     case 'measurable': {
       const target = f['target'] !== undefined ? `, target ${String(f['target'])}${f['targetHigh'] !== undefined ? ` to ${String(f['targetHigh'])}` : ''}` : '';
       return { kind: c.kind, title: text(f['name']), detail: `${text(f['unit'])}${target}, typed in weekly` };
+    }
+    case 'pro_forma': {
+      const a = isObj(f['assumptions']) ? f['assumptions'] : {};
+      const count = (k: string) => (Array.isArray(a[k]) ? (a[k] as unknown[]).length : 0);
+      return {
+        kind: c.kind, title: 'Pro forma draft',
+        detail: `${String(a['years'] ?? 3)} years from ${text(a['startMonth'])}: ${count('revenue')} revenue lines, ${count('staff')} roles, ${count('expenses')} expenses; lands as a draft, never adopted`,
+      };
     }
     case 'vision': {
       const content = isObj(f['content']) ? f['content'] : {};
@@ -377,11 +406,26 @@ export class VentureProposalStore {
   }
 
   /** The assistant's call: record the changes for the owner to look at, replacing any still waiting in this chat. Changes nothing else. */
-  async propose(conversationId: string, nodeId: string, summary: unknown, input: unknown, sourceFilesInput?: unknown): Promise<{ id: string; changes: number; business: string; openChoices: number }> {
+  async propose(conversationId: string, nodeId: string, summary: unknown, input: unknown, sourceFilesInput?: unknown): Promise<{ id: string; changes: number; business: string; openChoices: number; calibration?: Calibration }> {
     if (!isUuid(nodeId)) throw new VentureError('A business id is required');
     const sourceFiles = await this.readSourceFiles(conversationId, sourceFilesInput);
     const changes = readChanges(input, sourceFiles.length > 0);
     const note = words(summary, 'The summary', 500);
+    const proForma = changes.find(c => c.kind === 'pro_forma');
+    if (proForma) {
+      const sheets = sourceFiles.filter(f => f.kind === 'pro_forma');
+      const targets = Array.isArray(proForma.fields['targets']) ? proForma.fields['targets'] : [];
+      // Read from an uploaded pro forma, the model must be checked against it: its totals are not optional.
+      if (sheets.length > 0) {
+        const years = Number((proForma.fields['assumptions'] as Record<string, unknown>)['years'] ?? 3);
+        const covered = new Set(targets.map(t => (isObj(t) ? t['year'] : null)));
+        const missing = Array.from({ length: years }, (_, y) => y + 1).filter(y => !covered.has(y));
+        if (missing.length) {
+          throw new VentureError(`The assumptions come from ${sheets.map(f => f.filename).join(', ')}: give its totals as targets for every year (missing year ${missing.join(', ')}), at least revenue, net income and cash, each with its cell. They are how the model is checked against the file.`);
+        }
+      }
+      proForma.fields['origin'] = sourceFiles.length ? `Read from ${sourceFiles.map(f => f.filename).join(', ')} by the Project Manager` : 'Proposed by the Project Manager';
+    }
     // Try every change now: a card is only shown for what can be applied. Nothing is kept. An open choice is tried with
     // its first option, so a choice that cannot be made at all is refused here, not at Apply.
     await this.run(nodeId, withFirstOptions(changes), 'rollback', sourceFiles.length > 0 ? null : undefined);
@@ -394,7 +438,8 @@ export class VentureProposalStore {
         [conversationId, nodeId, note, JSON.stringify(changes), JSON.stringify(sourceFiles)]);
       await client.query('COMMIT');
       const business = await this.pool.query<{ name: string }>('SELECT name FROM venture_nodes WHERE id = $1', [nodeId]);
-      return { id: made.rows[0]!.id, changes: changes.length, business: business.rows[0]?.name ?? '', openChoices: openChoices(changes) };
+      const calibration = proForma ? proFormaCheck(proForma).calibration : undefined;
+      return { id: made.rows[0]!.id, changes: changes.length, business: business.rows[0]?.name ?? '', openChoices: openChoices(changes), ...(calibration ? { calibration } : {}) };
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
@@ -608,6 +653,7 @@ export class VentureProposalStore {
     const issues = new IssueStore(pool);
     const scorecard = new ScorecardStore(pool, issues, this.timezone);
     const vision = new VisionStore(pool);
+    const proForma = new ProFormaStore(pool);
     const made = new Map<string, string>();
     const inThisBusiness = async (table: 'venture_goals' | 'venture_rocks', itemId: unknown, what: string): Promise<string> => {
       if (!isUuid(itemId)) throw new VentureError(`${what} is not an id`);
@@ -657,6 +703,12 @@ export class VentureProposalStore {
           const base = now.draft?.content ?? now.current?.content ?? emptyVision();
           const merged = mergeVision(base, f['content'] as Record<string, unknown>, f['mode'] as 'fill_empty' | 'replace_sections', (f['sections'] as string[] | undefined) ?? []);
           await vision.saveDraft(nodeId, merged, now.draft?.revision ?? null);
+          break;
+        }
+        case 'pro_forma': {
+          // Only ever the draft, replacing one being written: the owner adopts it on the Pro forma tab.
+          const draft = await pool.query<{ revision: number }>(`SELECT revision FROM venture_pro_forma_versions WHERE node_id = $1 AND status = 'draft'`, [nodeId]);
+          await proForma.saveDraft(nodeId, f['assumptions'], f['targets'], draft.rows[0]?.revision ?? null, typeof f['origin'] === 'string' ? f['origin'] : 'Proposed by the Project Manager', pool);
           break;
         }
       }

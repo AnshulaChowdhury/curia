@@ -95,3 +95,22 @@ describe('a proposal made from attached files', () => {
     expect(() => readChanges([{ kind: 'vision', source: 's', content: { oneYear: { revenue: '$3M' } }, choices: { 'oneYear.revenue': c!.choices!['oneYear.revenue'] } }])).toThrow(/must not also have a value/);
   });
 });
+
+describe('a pro forma change', () => {
+  const assumptions = { startMonth: '2027-01', years: 3, revenue: [{ name: 'Coffee', unitsPerMonth: 1000, unitPrice: 5 }] };
+  it('is checked with the store\'s own rules when proposed, and comes once', () => {
+    expect(readChanges([{ kind: 'pro_forma', assumptions }])[0]).toMatchObject({ kind: 'pro_forma', fields: { assumptions, targets: [] } });
+    expect(() => readChanges([{ kind: 'pro_forma', assumptions: { ...assumptions, years: 4 } }])).toThrow(/3 or 5 years/);
+    expect(() => readChanges([{ kind: 'pro_forma', assumptions, targets: [{ metric: 'revenue', year: 1, value: 1 }] }])).toThrow(/needs its source/);
+    expect(() => readChanges([{ kind: 'pro_forma', assumptions }, { kind: 'pro_forma', assumptions }])).toThrow(/one pro forma at a time/);
+  });
+  it('carries the check of the model against the uploaded totals on the card', () => {
+    const [c] = readChanges([{ kind: 'pro_forma', assumptions, targets: [
+      { metric: 'revenue', year: 1, value: 60000, source: 'model.xlsx P&L!C5' },
+      { metric: 'revenue', year: 2, value: 80000, source: 'model.xlsx P&L!D5' },
+    ] }]);
+    const card = view(c!, 0);
+    expect(card).toMatchObject({ kind: 'pro_forma', title: 'Pro forma draft', detail: expect.stringContaining('lands as a draft, never adopted') });
+    expect(card.calibration).toMatchObject({ matched: 1, off: 1, results: [{ matches: true }, { matches: false, diffPct: -25 }] });
+  });
+});

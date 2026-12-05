@@ -116,3 +116,21 @@ a.ven-node-name:focus-visible { outline: 2px solid var(--app-primary); outline-o
 .ven-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ven-inline .bud-input { min-width: 220px; }
 .ven-file-kind { width: auto; padding: 2px 6px; font-size: 12px; }
+
+/* A business's pro forma (ProFormaPage) */
+.pf-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.pf-group { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 10px; margin: 0; padding: 10px 12px; border: 1px solid var(--app-border); border-radius: 8px; }
+.pf-group legend { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--app-fg-muted); }
+.pf-list { grid-template-columns: 1fr; }
+.pf-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) auto; gap: 6px 8px; align-items: end; padding-bottom: 8px; border-bottom: 1px solid var(--app-border-soft); }
+.pf-list > .btn { justify-self: start; }
+.pf-checks { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.pf-table-wrap { overflow-x: auto; scrollbar-width: thin; }
+.pf-table { min-width: 100%; font-variant-numeric: tabular-nums; }
+.pf-table th[scope="row"] { text-align: left; white-space: nowrap; font-weight: 400; }
+.pf-table td { text-align: right; white-space: nowrap; }
+.pf-table tr.pf-total th, .pf-table tr.pf-total td { font-weight: 600; border-top: 1px solid var(--app-border); }
+.pf-table td.pf-neg { color: var(--app-destructive); }
+.pf-table tr.pf-off td, .pf-table tr.pf-off th { background: color-mix(in srgb, var(--app-amber) 12%, transparent); }
+.pf-year { width: auto; }
+

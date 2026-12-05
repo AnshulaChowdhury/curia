@@ -7,12 +7,13 @@ import { VentureError } from './venture-error.js';
 export interface LockedNode { id: string; name: string; kind: string; fiscal_year_start_month: number; timezone: string | null; archived_at: Date | null }
 
 /** The parts of a business's plan a personal project does not keep (ADR-098). */
-export type BusinessPart = 'vision' | 'goals' | 'rocks' | 'meetings';
+export type BusinessPart = 'vision' | 'goals' | 'rocks' | 'meetings' | 'pro forma';
+const PLAN_WORDS: Record<BusinessPart, string> = { vision: 'a vision', goals: 'goals', rocks: 'rocks', meetings: 'meetings', 'pro forma': 'a pro forma' };
 
 /** Refuses a part of the plan a personal project does not keep. It keeps a scorecard, issues, to-dos and files. */
 export function refusePersonal(kind: string, part: BusinessPart | undefined): void {
   if (part && kind === 'personal') {
-    throw new VentureError(`A personal project has no ${part}: it keeps a scorecard, issues, to-dos and files. Change it to a business to plan ${part === 'vision' ? 'a vision' : part}.`);
+    throw new VentureError(`A personal project has no ${part}: it keeps a scorecard, issues, to-dos and files. Change it to a business to plan ${PLAN_WORDS[part]}.`);
   }
 }
 

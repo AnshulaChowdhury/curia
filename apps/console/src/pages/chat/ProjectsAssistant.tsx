@@ -23,7 +23,7 @@ export function ProjectsAssistant({ nodeId, children }: { nodeId?: string; child
   // The pages read their data when they open: a new version opens them again after changes were made.
   const [version, setVersion] = useState(0);
   const plan = useVentureProposal(conversationId, work !== null, () => setVersion(v => v + 1));
-  const say = (text: string) => approveOrSend(text, plan.proposal && !plan.blocked ? [plan.apply] : [], t => send(`${onScreen(nodeId)}${t}`));
+  const say = (text: string) => approveOrSend(text, plan.proposal && !plan.blocked && plan.calibrationOff === 0 ? [plan.apply] : [], t => send(`${onScreen(nodeId)}${t}`));
   const shown = plan.proposal !== null || plan.outcome !== null || plan.error !== null || plan.note !== null;
 
   return (
@@ -31,7 +31,7 @@ export function ProjectsAssistant({ nodeId, children }: { nodeId?: string; child
       chat={(
         <SideChatPanel session={session} title={PROJECTS_ASSISTANT} onSay={say} onClose={panel.hide}
           cards={shown ? (
-            <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} note={plan.note}
+            <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} calibrationOff={plan.calibrationOff} note={plan.note}
               onApply={() => void plan.apply()} onDiscard={() => void plan.discard()} onDismiss={plan.dismiss}
               onRevise={r => void plan.revise(r)} onSaveFiles={() => void plan.saveFiles()} />
           ) : undefined} />
