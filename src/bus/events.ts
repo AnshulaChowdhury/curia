@@ -1576,6 +1576,40 @@ export interface SystemRestartEvent extends BaseEvent {
   payload: SystemRestartPayload;
 }
 
+// BudgetBankLinkExitPayload — the owner's browser closed Plaid Link without connecting a bank (ADR-100). Plaid
+// reports why only to the browser, so the console sends it on and it is recorded here. Audit-only: nothing
+// subscribes to act on it. Carries Plaid's codes and short message, the bank and the step reached; never anything
+// typed into Plaid's window.
+interface BudgetBankLinkExitPayload {
+  /** The console session is principal-only (see console-originator.ts). */
+  initiatedBy: 'principal';
+  channel: 'console';
+  /** Connecting a new bank, or logging in again to an existing connection. */
+  flow: 'connect' | 'reconnect';
+  /** The existing connection, when reconnecting. */
+  linkId: string | null;
+  /** `failure` when Plaid gave an error; `cancelled` when the window was closed without one. */
+  outcome: 'failure' | 'cancelled';
+  /** Plaid's error, when there was one: its type and code (e.g. ITEM_ERROR / INVALID_CREDENTIALS) and the message shown. */
+  errorType: string | null;
+  errorCode: string | null;
+  displayMessage: string | null;
+  /** The step Plaid's window had reached (e.g. requires_credentials, requires_code). */
+  status: string | null;
+  /** The bank chosen, if one was. */
+  institutionId: string | null;
+  institutionName: string | null;
+  /** Plaid's ids for the session and the request, to look it up in the Plaid Dashboard. */
+  linkSessionId: string | null;
+  requestId: string | null;
+}
+
+export interface BudgetBankLinkExitEvent extends BaseEvent {
+  type: 'budget.bank_link_exit';
+  sourceLayer: 'system';
+  payload: BudgetBankLinkExitPayload;
+}
+
 export interface DocumentConsoleActionEvent extends BaseEvent {
   type: 'document.console_action';
   sourceLayer: 'system';
@@ -2161,6 +2195,7 @@ export type BusEvent =
   | ConfigChangeEvent        // System: config object changed (office identity, etc.)
   | SystemRestartEvent       // System: operator-initiated process restart (#1765)
   | DocumentConsoleActionEvent // System: principal edited the document store from the console (#1822)
+  | BudgetBankLinkExitEvent // System: Plaid Link closed in the owner's browser without connecting a bank (ADR-100)
   | KgNodesMergedEvent       // Console: two knowledge-graph nodes merged (#2233)
   | ActivitySummaryEvent     // System: one-line summary of a finished conversational job (#2251)
   | MinutesReadyEvent        // System: a call's minutes are written (#2322)
@@ -3112,6 +3147,16 @@ export function createSystemRestart(payload: SystemRestartPayload): SystemRestar
     id: randomUUID(),
     timestamp: new Date(),
     type: 'system.restart',
+    sourceLayer: 'system',
+    payload,
+  };
+}
+
+export function createBudgetBankLinkExit(payload: BudgetBankLinkExitPayload): BudgetBankLinkExitEvent {
+  return {
+    id: randomUUID(),
+    timestamp: new Date(),
+    type: 'budget.bank_link_exit',
     sourceLayer: 'system',
     payload,
   };

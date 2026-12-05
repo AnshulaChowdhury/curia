@@ -61,6 +61,7 @@ The audit logger extracts structured fields from each event payload before INSER
 | `contact.resolved` | `resolve` | `success` | `contact` / contactId | `system` / `dispatch` |
 | `contact.unknown` | `resolve` | `failure` | `contact` / senderId | `system` / `dispatch` |
 | `message.held` | `hold` | `pending` | `message` / heldMessageId | `system` / `dispatch` |
+| `budget.bank_link_exit` | `link_bank` | `failure` (Plaid gave an error) or `cancelled` | `bank` / institution name, or `none chosen` | `human` / `principal` |
 
 **Design note on `outbound.message` initiator:** The initiator is attributed to `system/dispatch` because the dispatch layer performs the send. To find the upstream agent that composed the response, follow the `parent_event_id` chain back to the `agent.response` event. This keeps the extraction logic simple (no parent lookups) while the causal chain preserves full attribution for deeper queries.
 
@@ -103,6 +104,7 @@ A controlled vocabulary for the `action` column. Inspired by CADF and FHIR Audit
 | `configure` | System configuration changed |
 | `judge` | Stage-2 outbound LLM judge recorded a decision (#1911) |
 | `record` | Harness recorded the requester evidence shown to a delegated specialist (`delegation.requester_context`, #1859) |
+| `link_bank` | A bank sign-in through Plaid Link in the owner's browser closed without connecting (`budget.bank_link_exit`, ADR-100) |
 
 New actions can be added as new event types are introduced. The `action` column is a TEXT field, not an enum, to avoid migration churn.
 

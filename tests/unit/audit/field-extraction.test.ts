@@ -49,6 +49,21 @@ describe('extractStructuredFields', () => {
     });
   });
 
+  it('maps a Plaid Link exit to its own link_bank action, on the bank chosen (ADR-100)', () => {
+    const exit = {
+      initiatedBy: 'principal', channel: 'console', flow: 'connect', linkId: null, outcome: 'failure',
+      errorType: 'ITEM_ERROR', errorCode: 'INVALID_CREDENTIALS', displayMessage: 'The credentials were not correct.',
+      status: 'requires_credentials', institutionId: 'ins_1', institutionName: 'Invented Bank', linkSessionId: 's', requestId: 'r',
+    };
+    expect(extractStructuredFields('budget.bank_link_exit', exit, 'evt-plaid', logger)).toEqual({
+      action: 'link_bank', outcome: 'failure', target_type: 'bank', target_id: 'Invented Bank', initiator_type: 'human', initiator_id: 'principal',
+    });
+    // Closed before any bank was chosen: no target, and that is not an extraction failure.
+    expect(extractStructuredFields('budget.bank_link_exit', { ...exit, outcome: 'cancelled', institutionId: null, institutionName: null }, 'evt-plaid-2', logger))
+      .toMatchObject({ outcome: 'cancelled', target_id: 'none chosen' });
+    expect(extractStructuredFields('budget.bank_link_exit', { ...exit, outcome: 'maybe' }, 'evt-plaid-3', logger).outcome).toBe(EXTRACTION_FAILED);
+  });
+
   it('maps tool.result outcome from result.success', () => {
     expect(extractStructuredFields(
       'tool.result',
