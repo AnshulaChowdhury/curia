@@ -11,11 +11,18 @@ import { VentureProposalCard } from './VentureProposalCard.js';
 
 export const PROJECTS_ASSISTANT = 'Projects assistant';
 
-/** What the assistant is told about the page, ahead of the owner's words. */
-export const onScreen = (nodeId: string | undefined): string =>
-  nodeId ? `[On the Projects page, business id ${nodeId}]\n` : '[On the Projects page, no business chosen]\n';
+/**
+ * What the assistant is told about the page, ahead of the owner's words: the business by name, so a reply can name it,
+ * and by id, for the tools. The chat hides this line (withoutPageNote), so the owner sees only what they wrote.
+ */
+export const onScreen = (nodeId: string | undefined, name?: string | null): string => {
+  if (!nodeId) return '[On the Projects page, no business chosen]\n';
+  // One line, and no bracket that would end the note early: the name was typed by the owner.
+  const named = name ? name.replace(/[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  return named ? `[On the Projects page, business "${named}", id ${nodeId}]\n` : `[On the Projects page, business id ${nodeId}]\n`;
+};
 
-export function ProjectsAssistant({ nodeId, children }: { nodeId?: string; children: (version: number) => ReactNode }) {
+export function ProjectsAssistant({ nodeId, name, children }: { nodeId?: string; name?: string | null; children: (version: number) => ReactNode }) {
   const panel = useSidePanel('projects');
   // Held here, not inside the panel: a proposal waiting in the chat shows on the closed panel's button too.
   const session = useChatSession();
@@ -23,7 +30,7 @@ export function ProjectsAssistant({ nodeId, children }: { nodeId?: string; child
   // The pages read their data when they open: a new version opens them again after changes were made.
   const [version, setVersion] = useState(0);
   const plan = useVentureProposal(conversationId, work !== null, () => setVersion(v => v + 1));
-  const say = (text: string) => approveOrSend(text, plan.proposal && !plan.blocked && plan.calibrationOff === 0 ? [plan.apply] : [], t => send(`${onScreen(nodeId)}${t}`));
+  const say = (text: string) => approveOrSend(text, plan.proposal && !plan.blocked && plan.calibrationOff === 0 ? [plan.apply] : [], t => send(`${onScreen(nodeId, name)}${t}`));
   const shown = plan.proposal !== null || plan.outcome !== null || plan.error !== null || plan.note !== null;
 
   return (
