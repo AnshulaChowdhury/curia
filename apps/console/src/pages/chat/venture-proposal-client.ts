@@ -5,7 +5,7 @@ import { apiFetch } from '../../api.js';
 
 type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
 
-export type ChangeKind = 'goal' | 'rock' | 'task' | 'todo' | 'issue' | 'measurable' | 'vision';
+export type ChangeKind = 'goal' | 'rock' | 'task' | 'todo' | 'issue' | 'measurable' | 'vision' | 'pro_forma';
 export type FileKind = 'business_plan' | 'pro_forma' | 'other';
 export interface ChoiceOption { value: string | number; source: string }
 export interface ChangeView {
@@ -26,6 +26,11 @@ export interface ChangeView {
   excluded?: true;
   /** The fields the owner can change here, as they stand. */
   editable?: Record<string, string | number>;
+  /** For a pro forma: the model built from these assumptions against the uploaded pro forma's totals, checked by the server. */
+  calibration?: {
+    tolerancePct: number; matched: number; off: number;
+    results: Array<{ metric: string; year: number; valueCents: number; modelCents: number; diffPct: number | null; matches: boolean; source: string }>;
+  };
 }
 export interface SourceFile { fileId: string; kind: FileKind; filename: string }
 export interface VentureProposal {

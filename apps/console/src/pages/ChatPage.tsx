@@ -49,7 +49,7 @@ export default function ChatPage() {
   const say = (text: string) => {
     const waiting = [...(changes.proposal ? [changes.apply] : []), ...(rules.proposal ? [rules.apply] : []), ...(notes.proposal && !notes.blocked ? [notes.apply] : []),
       ...(splits.proposal ? [splits.apply] : []), ...(plan.proposal ? [plan.apply] : [])];
-    if (waiting.length === 1 && isApproval(text) && !(plan.proposal && plan.blocked)) void waiting[0]!(); else send(text);
+    if (waiting.length === 1 && isApproval(text) && !(plan.proposal && (plan.blocked || plan.calibrationOff > 0))) void waiting[0]!(); else send(text);
   };
 
   useEffect(() => {
@@ -88,7 +88,7 @@ export default function ChatPage() {
                   onApply={() => void notes.apply()} onDiscard={() => void notes.discard()} onDismiss={notes.dismiss} />
                 <SplitProposalCard proposal={splits.proposal} outcome={splits.outcome} error={splits.error} busy={splits.busy}
                   onApply={() => void splits.apply()} onDiscard={() => void splits.discard()} onDismiss={splits.dismiss} />
-                <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} note={plan.note}
+                <VentureProposalCard proposal={plan.proposal} outcome={plan.outcome} error={plan.error} busy={plan.busy} blocked={plan.blocked} calibrationOff={plan.calibrationOff} note={plan.note}
                   onApply={() => void plan.apply()} onDiscard={() => void plan.discard()} onDismiss={plan.dismiss}
                   onRevise={r => void plan.revise(r)} onSaveFiles={() => void plan.saveFiles()} />
                 <FilesBar files={files.files} busy={files.busy} error={files.error} onDetach={id => void files.detach(id)} onDismiss={files.dismissError} />

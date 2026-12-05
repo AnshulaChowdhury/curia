@@ -291,4 +291,37 @@ describeIf('projects: proposals from the assistant', () => {
       expect(await filedTo(b.id)).toHaveLength(1);
     });
   });
+
+  describe('a pro forma read from an uploaded one (ADR-099)', () => {
+    const attach = async (name: string, text: string) => (await new ChatFileStore(pool, logger).add(CHAT, name, Buffer.from(text))).file.id;
+    const assumptions = { startMonth: '2027-01', years: 3, revenue: [{ name: 'Coffee', unitsPerMonth: 1000, unitPrice: 5 }] };
+    const targets = [1, 2, 3].map(year => ({ metric: 'revenue', year, value: 60000, source: `model.csv B${year + 1}` }));
+
+    it('must bring the file\'s totals for every year, and comes back checked against them', async () => {
+      const b = await biz('ProForma');
+      const model = await attach('model.csv', 'year,revenue\n1,60000\n2,60000\n3,70000\n');
+      await expect(proposals.propose(CHAT, b.id, '', [{ kind: 'pro_forma', assumptions, targets: targets.slice(0, 2) }], [{ fileId: model, kind: 'pro_forma' }]))
+        .rejects.toThrow(/give its totals as targets for every year \(missing year 3\)/);
+      const off = [...targets.slice(0, 2), { metric: 'revenue', year: 3, value: 70000, source: 'model.csv B4' }];
+      const made = await proposals.propose(CHAT, b.id, '', [{ kind: 'pro_forma', assumptions, targets: off }], [{ fileId: model, kind: 'pro_forma' }]);
+      expect(made.calibration).toMatchObject({ matched: 2, off: 1 });
+      expect((await proposals.pending(CHAT))!.changes[0]!.calibration).toMatchObject({ off: 1 });
+      expect(await proposals.apply(made.id, CHAT)).toMatchObject({ applied: 1, filed: 1 });
+      const { rows } = await pool.query<{ status: string; origin: string; targets: unknown[] }>('SELECT status, origin, targets FROM venture_pro_forma_versions WHERE node_id = $1', [b.id]);
+      expect(rows).toEqual([{ status: 'draft', origin: 'Read from model.csv by the Project Manager', targets: expect.any(Array) }]);
+      expect(rows[0]!.targets).toHaveLength(3);
+    });
+
+    it('replaces a draft being written, and is refused for a personal project', async () => {
+      const b = await biz('ProFormaAgain');
+      const first = await proposals.propose(CHAT, b.id, '', [{ kind: 'pro_forma', assumptions }]);
+      await proposals.apply(first.id, CHAT);
+      const second = await proposals.propose(CHAT, b.id, '', [{ kind: 'pro_forma', assumptions: { ...assumptions, years: 5 } }]);
+      await proposals.apply(second.id, CHAT);
+      const { rows } = await pool.query<{ status: string; years: number; revision: number }>(`SELECT status, (assumptions->>'years')::int AS years, revision FROM venture_pro_forma_versions WHERE node_id = $1`, [b.id]);
+      expect(rows).toEqual([{ status: 'draft', years: 5, revision: 2 }]);
+      const me = await nodes.create({ name: 'P-Me', kind: 'personal' });
+      await expect(proposals.propose(CHAT, me.id, '', [{ kind: 'pro_forma', assumptions }])).rejects.toThrow(/A personal project has no pro forma/);
+    });
+  });
 });

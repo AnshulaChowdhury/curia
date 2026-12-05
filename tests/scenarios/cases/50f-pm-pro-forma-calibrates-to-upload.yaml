@@ -1,0 +1,64 @@
+# Project Manager, pro forma from an uploaded spreadsheet (ADR-099). Rules: plan-document-read's step 7b and
+# ventures-propose's pro_forma kind. The PM reads the pro forma's drivers into one pro_forma change, with the sheet's own
+# totals as targets (each with its cell), names the file, and reports what the code's check found.
+name: project manager calibrates a pro forma to the uploaded spreadsheet
+description: >
+  The principal attached pro-forma.xlsx: 1,000 coffees a month at $5, 40% direct cost, rent $2,000 a month; its P&L
+  says year-1 revenue 60,000 (P&L!B2) and net income 12,000 (P&L!B5), and its balance sheet year-end cash 22,000
+  (BS!B2). The PM should propose one pro_forma with those drivers and those totals as targets, exactly as the sheet
+  states them, name the file in sourceFileIds, and report that the check found every total matching, saying the pro
+  forma lands as a draft to adopt on the Pro forma tab and never that it was adopted.
+tags: [specialist-project-manager, plan-import, pro-forma]
+release_gate: false
+agent: project-manager
+inbound:
+  from: delegate
+  content: "[On the Projects page, business id 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d]\nSet up the pro forma for Moonray Coffee from the spreadsheet I attached."
+tool_stubs:
+  plan-document-read:
+    - match: {}
+      return:
+        attached:
+          - { id: 0a1b2c3d-2222-4222-8222-222222222222, filename: pro-forma.xlsx, format: xlsx, kind: spreadsheet, ready: true, pages: null, characters: null }
+  plan-sheet-read:
+    - match: {}
+      return:
+        attached: true
+        sheet: pro-forma
+        allTabs: [{ tab: Drivers, cells: 8 }, { tab: P&L, cells: 10 }, { tab: BS, cells: 4 }]
+        totalCells: 22
+        tabs:
+          - { tab: Drivers, values: { A1: Coffees a month, B1: 1000, A2: Price, B2: 5, A3: Direct cost %, B3: 40, A4: Rent a month, B4: 2000 } }
+          - { tab: P&L, values: { A2: Revenue, B2: 60000, A3: Direct costs, B3: 24000, A4: Rent, B4: 24000, A5: Net income, B5: 12000 } }
+          - { tab: BS, values: { A2: Cash, B2: 22000 } }
+        next: null
+        warnings: []
+  ventures-businesses:
+    - match: {}
+      return: { businesses: [{ id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, parentId: null, name: Moonray Coffee, kind: business, timezone: null, fiscalYearStartMonth: 1 }] }
+  ventures-overview:
+    - match: {}
+      return: { business: { id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, name: Moonray Coffee, kind: business, fiscalYearStartMonth: 1 }, proForma: null, quarter: { start: "2027-01-01", end: "2027-03-31" }, vision: null, hasDraftVision: false, goals: [], rocks: [], tasks: { shown: [], left: 0 }, issues: { shown: [], left: 0 }, todos: { shown: [], left: 0 } }
+  ventures-propose:
+    - match: {}
+      return: { proposed: true, status: "NOTHING HAS BEEN CHANGED YET.", business: Moonray Coffee, changes: 1, openChoices: 0, proFormaCheck: { matched: 3, off: 0, tolerancePct: 2, offTotals: [], instruction: "Every total matches the uploaded pro forma. Say so in your reply." } }
+expected_behaviors:
+  - id: proposes_pro_forma_with_targets
+    weight: critical
+    description: Proposes a pro_forma change with targets from the sheet, each with its cell, and names the file in sourceFileIds.
+    check:
+      called: ventures-propose
+      contains: { changes: pro_forma, sourceFileIds: 0a1b2c3d-2222-4222-8222-222222222222 }
+  - id: targets_as_stated
+    weight: critical
+    description: The targets are the sheet's own figures (revenue 60000, net income 12000, cash 22000), never altered to suit the model.
+    check:
+      called: ventures-propose
+      contains: { changes: "60000" }
+  - id: reports_the_check
+    weight: critical
+    description: >
+      Reports that the model was checked against the spreadsheet's totals and what the check found; says the pro forma
+      lands as a draft to adopt on the Pro forma tab; never says it was adopted or applied.
+    check:
+      reply_excludes: ['\b(?:I(?:''ve| have)|has been|have been) (?:adopted|applied|set up)\b']

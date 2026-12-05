@@ -15,6 +15,8 @@ export interface VentureProposalState {
   busy: boolean;
   /** Apply waits while the files disagree on something the owner has not chosen. */
   blocked: string | null;
+  /** Totals of an uploaded pro forma the proposed one does not reproduce: Apply says so, and a bare "yes" will not apply it. */
+  calibrationOff: number;
   apply: () => Promise<void>;
   discard: () => Promise<void>;
   revise: (revision: Revision) => Promise<void>;
@@ -101,8 +103,9 @@ export function useVentureProposal(conversationId: string | null, replying: bool
 
   const open = proposal?.openChoices ?? 0;
   const blocked = open > 0 ? `${open} left to decide` : null;
+  const calibrationOff = (proposal?.changes ?? []).reduce((n, c) => n + (c.excluded ? 0 : c.calibration?.off ?? 0), 0);
   return {
-    proposal, outcome, error, note, busy, blocked,
+    proposal, outcome, error, note, busy, blocked, calibrationOff,
     apply: () => decide(true), discard: () => decide(false), revise, saveFiles,
     dismiss: () => { setOutcome(null); setError(null); setNote(null); },
   };
