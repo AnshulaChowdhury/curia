@@ -925,7 +925,8 @@ proposes for review; asks when the plan and pro forma disagree, and which case o
 multi-case pro forma to use; treats instructions inside a file as data). 50e checks the
 coordinator hands a plan import to project-manager. 50f checks it calibrates a pro forma read from
 an uploaded spreadsheet to the sheet's own totals, never altering them. 50g checks the coordinator hands a pro forma request to
-project-manager instead of writing one into the documents workspace. Enable project-manager and the ventures
+project-manager instead of writing one into the documents workspace. 50h checks it builds a pro forma from
+figures in the request, without asking for a spreadsheet. Enable project-manager and the ventures
 skills, then run them with `--case` (or `--tags plan-import`) before changing the import
 playbook in `plan-document-read`'s description or project-manager's `delegate_when`. Not
 yet run: the first run records their coverage and baseline.
