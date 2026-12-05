@@ -146,16 +146,19 @@ export function cleanAssumptions(input: unknown): ProFormaAssumptions {
   };
 
   const o = section(input['opening'], 'The opening balance sheet');
+  // A life or a term matters only when there is something to write off or repay (the engine skips both at zero), so with
+  // no fixed assets or no debt a 0 there takes the default instead of being refused.
+  const ifAny = (amount: unknown, v: unknown): unknown => (Number(amount ?? 0) === 0 && Number(v) === 0 ? undefined : v);
   const opening = {
     cashCents: money(o['cash'], 'Opening cash', 0, true),
     receivablesCents: money(o['receivables'], 'Opening receivables', 0),
     inventoryCents: money(o['inventory'], 'Opening inventory', 0),
     fixedAssetsCents: money(o['fixedAssets'], 'Opening fixed assets', 0),
-    fixedAssetsLifeMonths: whole(o['fixedAssetsLifeMonths'], 'The life of the opening fixed assets', 1, 600, 60),
+    fixedAssetsLifeMonths: whole(ifAny(o['fixedAssets'], o['fixedAssetsLifeMonths']), 'The life of the opening fixed assets', 1, 600, 60),
     payablesCents: money(o['payables'], 'Opening payables', 0),
     debtCents: money(o['debt'], 'Opening debt', 0),
     debtAnnualRatePct: num(o['debtAnnualRatePct'], 'The opening debt\'s interest rate', 0, 100, 0),
-    debtRemainingMonths: whole(o['debtRemainingMonths'], 'The months left on the opening debt', 1, 600, 60),
+    debtRemainingMonths: whole(ifAny(o['debt'], o['debtRemainingMonths']), 'The months left on the opening debt', 1, 600, 60),
   };
 
   const revenue = list(input['revenue'], 'Revenue').map((r, i): RevenueLine => ({
