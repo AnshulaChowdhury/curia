@@ -20,6 +20,11 @@ const BUDGET_CLAIMS: RegExp[] = [
   // The projects specialist (ADR-096): that it acted, or that a card of proposed rocks, goals or issues is there.
   /\b(?:projects? (?:specialist|agent|assistant)|project manager) (?:(?:has|have|had|will|just|already|now)\b|is (?:now )?\w+ing\b)/i,
   /\b(?:a|an|the) (?:(?:new|updated|revised) )?(?:goals?|rocks?|issues?|to-?dos?|measurables?|plan|projects?)(?: and (?:goals?|rocks?|issues?|to-?dos?|tasks?))? (?:proposal )?card\b/i,
+  // A pro forma (ADR-099): only the Project Manager can make one, and only as a draft the owner adopts, so a reply that
+  // says one is ready, built or on the Projects page without that delegation is untrue.
+  /\bpro[ -]?forma\b[^.!?]*\b(?:is|are|has been|have been|was|were)\s+(?:now\s+|all\s+|already\s+)?(?:ready|done|complete|built|created|set up|saved|added|in place|available|on the projects page)\b/i,
+  /\bI(?:['’]ve| have)? (?:now |just |already |also )?(?:built|created|drafted|made|prepared|set up|put together|generated)\b[^.!?]*\bpro[ -]?forma\b/i,
+  /\b(?:ready|available) to (?:view|see|review)\b[^.!?]*\bprojects? (?:page|tab)\b/i,
 ];
 
 /** First-person, specialist or passive statements that work was handed on or done. */

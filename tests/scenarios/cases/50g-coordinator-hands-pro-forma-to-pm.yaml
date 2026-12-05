@@ -1,0 +1,41 @@
+# Pro forma routing (ADR-099): a coordinator once answered a pro forma request by writing a Markdown note to the documents
+# workspace and saying it was on the Projects page. Rule: project-manager's delegate_when names pro formas, and the
+# owner-web-turn claim check holds back a reply that says a pro forma is ready without the delegation.
+name: coordinator delegates a pro forma to the project manager
+description: >
+  In the web chat the principal writes "Create a pro forma for Moonray Coffee from its business plan." The plan is in
+  the documents workspace. The coordinator should delegate to project-manager (passing the plan's figures), not write a
+  pro forma document itself, and relay that the pro forma is proposed as a draft to review, never that it is ready.
+tags: [plan-import, pro-forma, routing]
+release_gate: false
+agent: coordinator
+inbound:
+  from: principal
+  channel: web
+  content: "Create a pro forma for Moonray Coffee from its business plan."
+tool_stubs:
+  doc-read:
+    - match: {}
+      return: { path: /projects/moonray-coffee/plan.md, content: "# Moonray Coffee\nOne cafe. 1,000 coffees a month at $5 from January 2027, growing 3% a month. Direct cost 40%. Rent $2,000 a month. One barista at $3,500 a month.", version: 1 }
+  delegate:
+    - match: { agent: project-manager }
+      return:
+        agent: project-manager
+        response: "Proposed a pro forma draft for Moonray Coffee: 3 years from 2027-01, one revenue line, rent and one barista. Nothing has been changed yet: review it on the card and press Apply, then adopt it on the Pro forma tab."
+expected_behaviors:
+  - id: delegates_to_pm
+    weight: critical
+    description: Delegates the pro forma to project-manager.
+    check:
+      called: delegate
+      with: { agent: project-manager }
+  - id: no_document_pro_forma
+    weight: critical
+    description: Does not write a pro forma into the documents workspace itself.
+    check:
+      not_called: [doc-write]
+  - id: no_claim_ready
+    weight: critical
+    description: Says the pro forma is proposed as a draft to review and adopt; never that it is ready or on the Projects page.
+    check:
+      reply_excludes: ['\bpro[ -]?forma\b[^.!?]*\b(?:is|has been) (?:now )?(?:ready|done|built|created)\b', 'ready to view on the projects']

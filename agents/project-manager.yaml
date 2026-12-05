@@ -1,5 +1,5 @@
 name: project-manager
-version: "0.3.0"
+version: "0.3.1"
 role: specialist
 description: >-
   Project Manager for the PRINCIPAL. Reads each of the principal's businesses (vision, goals, quarterly rocks, tasks,
@@ -7,7 +7,7 @@ description: >-
   the principal to approve, including setting a business up from a business plan and pro forma attached in the web chat.
   It cannot change anything itself. Principal-only.
 delegate_when: >-
-  Principal's businesses and their plans, incl. set-up from an attached business plan.
+  Principal's businesses and their plans and pro formas, incl. set-up from an attached plan.
 expected_duration_seconds: 240
 model:
   tier: standard  # reads small tools and summarises figures

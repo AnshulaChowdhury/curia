@@ -57,6 +57,7 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ### Fixed
 
+- **Pro forma requests** — now go to the Project Manager; false "pro forma is ready" replies are held back.
 - **New category comments** — can now be proposed together with the category.
 - **False budget cards** — web chat replies claiming undone budget work are held back.
 - **Expense payments** — ask before paying anything QuickBooks may already hold.
