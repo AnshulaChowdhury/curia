@@ -949,7 +949,7 @@ export class HttpAdapter implements Channel {
       await this.app.register(budgetSplitProposalRoutes, { logger, splits: new SplitProposalStore(pool), webAppBootstrapSecret, sessions });
       await this.app.register(budgetProposalRoutes, { logger, proposals: new ProposalStore(pool), projector, webAppBootstrapSecret, sessions });
       if (this.config.budgetBanks) {
-        await this.app.register(budgetBanksRoutes, { logger, ...this.config.budgetBanks, webAppBootstrapSecret, sessions });
+        await this.app.register(budgetBanksRoutes, { logger, ...this.config.budgetBanks, webAppBootstrapSecret, sessions, bus });
       }
       await this.app.register(booksRunRoutes, {
         logger,

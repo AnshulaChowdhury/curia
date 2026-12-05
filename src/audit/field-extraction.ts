@@ -110,6 +110,19 @@ const EXTRACTORS: Readonly<Record<string, Extractor>> = {
     initiator_id: str(p, 'initiatedBy', fail),
   }),
 
+  // Plaid Link closed in the owner's browser without connecting a bank (ADR-100). Its own action, so these can be
+  // listed with `WHERE action = 'link_bank'`. The target is the bank chosen; one closed before a bank was chosen
+  // has none, which is a fact, not an extraction failure.
+  'budget.bank_link_exit': (p, fail) => ({
+    action: 'link_bank',
+    outcome: p.outcome === 'failure' || p.outcome === 'cancelled' ? p.outcome : fail('outcome'),
+    target_type: 'bank',
+    target_id: typeof p.institutionName === 'string' && p.institutionName ? p.institutionName
+      : typeof p.institutionId === 'string' && p.institutionId ? p.institutionId : 'none chosen',
+    initiator_type: 'human',
+    initiator_id: str(p, 'initiatedBy', fail),
+  }),
+
   // Same-contact follow-up drained into a live turn (#2018). The host task id
   // is not a structured column here — the logger maps payload.hostTaskEventId
   // onto task_id, and the factory sets parent_event_id to the inbound. No

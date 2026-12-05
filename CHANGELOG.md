@@ -18,6 +18,8 @@ bus event types) are noted explicitly even in the `0.x` range.
 - **Pro forma from a spreadsheet** — the Project Manager reads an uploaded pro forma; totals are checked against it.
 - **Pro forma tab** — edit assumptions, read statements by year or month, adopt, download, save to Files.
 - **Pro forma model** — three balancing statements built from versioned assumptions, exportable as .xlsx. (ADR-099)
+- **Plaid sign-in audit** — failed or closed bank sign-ins are recorded in the audit log with Plaid's reason. (ADR-100)
+- **`budget.bank_link_exit` bus event** — new event type, audited as action `link_bank` (spec 10). (ADR-100)
 - **Personal projects** — projects with only a scorecard, issues, to-dos and files; no vision, rocks or meetings. (ADR-098)
 - **Projects Files tab** — each business keeps its business plans and pro formas; upload, download, archive.
 - **Plan review card** — untick, edit and settle proposed items in chat; files are kept on Apply.

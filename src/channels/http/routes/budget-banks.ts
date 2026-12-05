@@ -6,6 +6,8 @@
 //   POST   /api/budget/banks               — { publicToken, institution, phoneId? }: store the connection and sync it.
 //                                            `notice` names accounts left out as already connected; 409 if that is all of them
 //   POST   /api/budget/banks/:id/link-token — { linkToken } to log in to an existing connection's bank again
+//   POST   /api/budget/banks/link-exit     — Plaid's window closed without connecting a bank: why, as Plaid told the
+//                                            browser. Recorded in the audit log as action link_bank (ADR-100)
 //   GET    /api/budget/banks/phones         — { phones[] }: each saved name with the last four digits only
 //   POST   /api/budget/banks/phones         — { name, number }: save a number, or replace that name's
 //   DELETE /api/budget/banks/phones/:id     — delete a saved number
@@ -24,6 +26,9 @@ import { BudgetError } from '../../../budget/budget-store.js';
 import type { BankPhones } from '../../../budget/bank-phones.js';
 import { assertSecret, type SessionStore } from '../session-auth.js';
 import { isUuid } from '../../../util/uuid.js';
+import type { EventBus } from '../../../bus/bus.js';
+import { createBudgetBankLinkExit } from '../../../bus/events.js';
+import { redactSecrets } from '../../../security/redact-secrets.js';
 
 export interface BudgetBanksRouteOptions {
   logger: Logger;
@@ -32,10 +37,23 @@ export interface BudgetBanksRouteOptions {
   phones: Pick<BankPhones, 'list' | 'save' | 'remove'>;
   webAppBootstrapSecret: string | undefined;
   sessions: SessionStore;
+  /** Where a closed Plaid window is recorded for the audit log (ADR-100). Without it, it is only logged. */
+  bus?: Pick<EventBus, 'publish'>;
 }
 
+/** Plaid's codes are upper-case words (INVALID_CREDENTIALS); anything else is not one. */
+const plaidCode = (v: unknown): string | null => (typeof v === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(v) ? v : null);
+/** Plaid's step names (requires_credentials) and ids (ins_3, a link session's uuid). */
+const plaidWord = (v: unknown, pattern: RegExp): string | null => (typeof v === 'string' && pattern.test(v) ? v : null);
+/** Text Plaid wrote for a person to read: one line, no secrets, at most `max` characters. */
+const plaidText = (v: unknown, max: number): string | null => {
+  if (typeof v !== 'string') return null;
+  const one = redactSecrets(v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, max);
+  return one || null;
+};
+
 export async function budgetBanksRoutes(app: FastifyInstance, options: BudgetBanksRouteOptions): Promise<void> {
-  const { logger, sync, plaid, phones, webAppBootstrapSecret, sessions } = options;
+  const { logger, sync, plaid, phones, webAppBootstrapSecret, sessions, bus } = options;
   const RATE = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
   const owner = (request: Parameters<typeof assertSecret>[0], reply: FastifyReply): boolean => assertSecret(request, reply, webAppBootstrapSecret, sessions);
   const noStore = (reply: FastifyReply) => reply.header('Cache-Control', 'no-store');
@@ -95,6 +113,46 @@ export async function budgetBanksRoutes(app: FastifyInstance, options: BudgetBan
       return noStore(reply).send({ linkToken: await sync.reconnectToken(request.params.id) });
     } catch (err) {
       return fail(reply, err);
+    }
+  });
+
+  // Plaid tells only the browser why its window closed. The console passes it on here so that a failed sign-in, with
+  // Plaid's reason, is in the audit log. Every field is optional except the flow: nothing here is trusted beyond its
+  // shape, and nothing typed into Plaid's window is ever sent.
+  app.post<{ Body: Record<string, unknown> | undefined }>('/api/budget/banks/link-exit', { bodyLimit: 4 * 1024, ...RATE }, async (request, reply) => {
+    if (!owner(request, reply)) return reply;
+    const body = request.body ?? {};
+    const flow = body['flow'];
+    if (flow !== 'connect' && flow !== 'reconnect') return reply.status(400).send({ error: 'flow must be connect or reconnect' });
+    const linkId = flow === 'reconnect' && typeof body['linkId'] === 'string' && isUuid(body['linkId']) ? body['linkId'] : null;
+    if (flow === 'reconnect' && !linkId) return reply.status(400).send({ error: 'A reconnect names its connection' });
+    const errorCode = plaidCode(body['errorCode']);
+    const exit = {
+      initiatedBy: 'principal' as const,
+      channel: 'console' as const,
+      flow: flow as 'connect' | 'reconnect',
+      linkId,
+      outcome: errorCode ? 'failure' as const : 'cancelled' as const,
+      errorType: plaidCode(body['errorType']),
+      errorCode,
+      displayMessage: plaidText(body['displayMessage'], 300),
+      status: plaidWord(body['status'], /^[a-z][a-z0-9_]{0,63}$/),
+      institutionId: plaidWord(body['institutionId'], /^[A-Za-z0-9_-]{1,64}$/),
+      institutionName: plaidText(body['institutionName'], 120),
+      linkSessionId: plaidWord(body['linkSessionId'], /^[A-Za-z0-9_-]{1,128}$/),
+      requestId: plaidWord(body['requestId'], /^[A-Za-z0-9_-]{1,128}$/),
+    };
+    // The server log gets the codes; the message shown to the owner goes only to the audit log.
+    const fields = { ...exit, displayMessage: undefined };
+    if (exit.outcome === 'failure') logger.warn(fields, 'budget: Plaid sign-in failed');
+    else logger.info(fields, 'budget: Plaid sign-in closed without connecting');
+    if (!bus) return noStore(reply).send({ ok: true, audited: false });
+    try {
+      await bus.publish('system', createBudgetBankLinkExit(exit));
+      return noStore(reply).send({ ok: true, audited: true });
+    } catch (err) {
+      logger.error({ err }, 'budget: could not record a Plaid sign-in in the audit log');
+      return reply.status(500).send({ error: 'Internal error' });
     }
   });
 

@@ -12,14 +12,14 @@ const SECRET = 'a-long-bootstrap-secret-for-tests-0123456789';
 const auth = { 'x-web-bootstrap-secret': SECRET };
 const ID = '11111111-1111-4111-8111-111111111111';
 
-async function app(over: Record<string, unknown> = {}) {
+async function app(over: Record<string, unknown> = {}, bus?: { publish: ReturnType<typeof vi.fn> }) {
   const link = { id: ID, institution: 'Invented Bank', status: 'active', lastError: null, lastSyncedAt: null, accounts: [] };
   const sync = { list: vi.fn(async () => [link]), connect: vi.fn(async () => ({ link, notice: null })), linkToken: vi.fn(async () => 'link-sandbox-1'), reconnectToken: vi.fn(async () => 'link-sandbox-update'), syncOne: vi.fn(async () => 3), syncAll: vi.fn(async () => undefined), remove: vi.fn(async () => true), ...over };
   const plaid = { configured: vi.fn(async () => true) };
   const saved = { id: ID, name: 'Sam', lastFour: '0123' };
   const phones = { list: vi.fn(async () => [saved]), save: vi.fn(async () => saved), remove: vi.fn(async () => true) };
   const a = Fastify();
-  await a.register(budgetBanksRoutes, { logger, sync: sync as never, plaid, phones, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore });
+  await a.register(budgetBanksRoutes, { logger, sync: sync as never, plaid, phones, webAppBootstrapSecret: SECRET, sessions: { verify: () => null } as unknown as SessionStore, ...(bus ? { bus: bus as never } : {}) });
   return { a, sync, plaid, phones };
 }
 
@@ -30,6 +30,7 @@ describe('/api/budget/banks', () => {
       ['GET', '/api/budget/banks'], ['POST', '/api/budget/banks/link-token'], ['POST', '/api/budget/banks'],
       ['POST', `/api/budget/banks/${ID}/link-token`], ['POST', '/api/budget/banks/sync'], ['POST', `/api/budget/banks/${ID}/sync`], ['DELETE', `/api/budget/banks/${ID}`],
       ['GET', '/api/budget/banks/phones'], ['POST', '/api/budget/banks/phones'], ['DELETE', `/api/budget/banks/phones/${ID}`],
+      ['POST', '/api/budget/banks/link-exit'],
     ] as const) {
       expect((await a.inject({ method, url, payload: {} })).statusCode, `${method} ${url}`).toBe(401);
     }
@@ -121,5 +122,51 @@ describe('/api/budget/banks', () => {
     expect((await a.inject({ method: 'DELETE', url: `/api/budget/banks/${ID}`, headers: auth })).statusCode).toBe(200);
     expect(sync.remove).toHaveBeenCalledWith(ID);
     expect((await a.inject({ method: 'DELETE', url: '/api/budget/banks/nope', headers: auth })).statusCode).toBe(400);
+  });
+
+  describe('link-exit (ADR-100)', () => {
+    const FAILED = {
+      flow: 'connect', errorType: 'ITEM_ERROR', errorCode: 'INVALID_CREDENTIALS', displayMessage: 'The credentials were not correct.',
+      status: 'requires_credentials', institutionId: 'ins_9', institutionName: 'Invented Bank', linkSessionId: 'sess-1', requestId: 'req-1',
+    };
+    const post = (a: Awaited<ReturnType<typeof app>>['a'], payload: unknown) =>
+      a.inject({ method: 'POST', url: '/api/budget/banks/link-exit', headers: auth, payload: payload as Record<string, unknown> });
+
+    it('records a failed sign-in in the audit log as a system event, with Plaid\'s reason', async () => {
+      const bus = { publish: vi.fn(async () => undefined) };
+      const { a } = await app({}, bus);
+      const res = await post(a, FAILED);
+      expect([res.statusCode, res.json()]).toEqual([200, { ok: true, audited: true }]);
+      expect(bus.publish).toHaveBeenCalledWith('system', expect.objectContaining({
+        type: 'budget.bank_link_exit', sourceLayer: 'system',
+        payload: { ...FAILED, initiatedBy: 'principal', channel: 'console', linkId: null, outcome: 'failure' },
+      }));
+      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ errorCode: 'INVALID_CREDENTIALS', institutionName: 'Invented Bank' }), 'budget: Plaid sign-in failed');
+    });
+
+    it('records a window closed without an error as cancelled, and keeps only what has Plaid\'s shape', async () => {
+      const bus = { publish: vi.fn(async () => undefined) };
+      const { a } = await app({}, bus);
+      await post(a, { flow: 'reconnect', linkId: ID, errorCode: 'not a code', status: 'Requires Code!', institutionId: 'x'.repeat(200),
+        institutionName: 'Bank\nwith password=hunter2', linkSessionId: 'sess-2', password: 'should never be read' });
+      const payload = (bus.publish.mock.calls[0] as unknown as [string, { payload: Record<string, unknown> }])[1].payload;
+      expect(payload).toMatchObject({ flow: 'reconnect', linkId: ID, outcome: 'cancelled', errorCode: null, status: null, institutionId: null, linkSessionId: 'sess-2' });
+      expect(JSON.stringify(payload)).not.toContain('hunter2');
+      expect(payload).not.toHaveProperty('password');
+    });
+
+    it('refuses a report with no flow, or a reconnect without its connection', async () => {
+      const bus = { publish: vi.fn(async () => undefined) };
+      const { a } = await app({}, bus);
+      expect((await post(a, { ...FAILED, flow: 'other' })).statusCode).toBe(400);
+      expect((await post(a, { ...FAILED, flow: 'reconnect' })).statusCode).toBe(400);
+      expect(bus.publish).not.toHaveBeenCalled();
+    });
+
+    it('still logs without a bus, and answers 500 when the audit log refuses', async () => {
+      expect((await post((await app()).a, FAILED)).json()).toEqual({ ok: true, audited: false });
+      const failing = await app({}, { publish: vi.fn(async () => { throw new Error('db down'); }) });
+      expect((await post(failing.a, FAILED)).statusCode).toBe(500);
+    });
   });
 });
