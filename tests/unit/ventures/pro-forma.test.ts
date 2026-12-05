@@ -26,6 +26,13 @@ describe('cleanAssumptions', () => {
     expect(() => cleanAssumptions({ ...base, revenue: [{ unitsPerMonth: 1, unitPrice: 1 }] })).toThrow(/needs a name/);
     expect(() => cleanAssumptions({ ...base, taxRatePct: 150 })).toThrow(VentureError);
   });
+  it('takes a 0 life or term as the default when there are no fixed assets or no debt, and refuses it otherwise', () => {
+    const none = cleanAssumptions({ ...base, opening: { debt: 0, debtRemainingMonths: 0, fixedAssets: 0, fixedAssetsLifeMonths: 0 } });
+    expect(none.opening).toMatchObject({ debtCents: 0, debtRemainingMonths: 60, fixedAssetsCents: 0, fixedAssetsLifeMonths: 60 });
+    expect(cleanAssumptions({ ...base, opening: { debtRemainingMonths: 0 } }).opening.debtRemainingMonths).toBe(60);
+    expect(() => cleanAssumptions({ ...base, opening: { debt: 5000, debtRemainingMonths: 0 } })).toThrow(/months left on the opening debt/);
+    expect(() => cleanAssumptions({ ...base, opening: { fixedAssets: 5000, fixedAssetsLifeMonths: 0 } })).toThrow(/life of the opening fixed assets/);
+  });
   it('reads back in the form\'s units exactly as written', () => {
     const input = { ...base, opening: { cash: 2500.75, debt: 10000, debtAnnualRatePct: 6, debtRemainingMonths: 24 }, revenue: [{ name: 'Beans', unitsPerMonth: 10, unitPrice: 19.99, cogsPct: 35 }] };
     expect(cleanAssumptions(assumptionsForForm(cleanAssumptions(input)))).toEqual(cleanAssumptions(input));
