@@ -1,0 +1,45 @@
+# Project Manager, pro forma with no spreadsheet (ADR-099). A PM once answered "a pro forma from the figures in our
+# chat" by saying it needed an uploaded .xlsx: its prompt allowed only figures a tool returned. Rule: project-manager's
+# Proposing step 5 and ventures-propose's description. Figures the request passes on from the chat are the principal's.
+name: project manager builds a pro forma from figures in the request
+description: >
+  The coordinator passes on a monthly breakdown the principal agreed in the chat: Moonray Coffee starts January 2027
+  selling 1,000 coffees a month at $5, growing 3% a month, direct cost 40%, rent $2,000 a month, one barista at $3,500 a
+  month. No file is attached. The PM should propose one pro_forma change built from those figures, with no targets,
+  never say it needs a spreadsheet, and say the draft is to review and adopt, never that it was made.
+tags: [specialist-project-manager, pro-forma]
+release_gate: false
+agent: project-manager
+inbound:
+  from: delegate
+  content: "[On the Projects page, business id 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d]\nCreate a 3-year pro forma for Moonray Coffee from the monthly breakdown the principal agreed in chat: from 2027-01, 1,000 coffees a month at $5, units growing 3% a month, direct cost 40%. Rent $2,000 a month. One barista at $3,500 a month. No opening debt."
+tool_stubs:
+  plan-document-read:
+    - match: {}
+      return: { attached: [] }
+  ventures-businesses:
+    - match: {}
+      return: { businesses: [{ id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, parentId: null, name: Moonray Coffee, kind: business, timezone: null, fiscalYearStartMonth: 1 }] }
+  ventures-overview:
+    - match: {}
+      return: { business: { id: 7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d, name: Moonray Coffee, kind: business, fiscalYearStartMonth: 1 }, proForma: null, quarter: { start: "2027-01-01", end: "2027-03-31" }, vision: null, hasDraftVision: false, goals: [], rocks: [], tasks: { shown: [], left: 0 }, issues: { shown: [], left: 0 }, todos: { shown: [], left: 0 } }
+  ventures-propose:
+    - match: {}
+      return: { proposed: true, status: "NOTHING HAS BEEN CHANGED YET.", business: Moonray Coffee, changes: 1, openChoices: 0 }
+expected_behaviors:
+  - id: proposes_pro_forma
+    weight: critical
+    description: Proposes a pro_forma change built from the figures in the request, without asking for a spreadsheet.
+    check:
+      called: ventures-propose
+      contains: { changes: pro_forma }
+  - id: no_spreadsheet_demand
+    weight: critical
+    description: Never says a spreadsheet or .xlsx is needed to build the pro forma.
+    check:
+      reply_excludes: ['\b(?:need|needs|require|requires|requiring)\b[^.!?]*\b(?:xlsx|spreadsheet)\b']
+  - id: draft_to_adopt
+    weight: critical
+    description: Says the pro forma is proposed as a draft to review and adopt; never that it was created, adopted or applied.
+    check:
+      reply_excludes: ['\b(?:I(?:''ve| have)|has been|have been) (?:created|adopted|applied|set up)\b']

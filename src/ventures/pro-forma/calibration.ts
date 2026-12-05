@@ -40,7 +40,7 @@ export function cleanTargets(input: unknown, years: number): CalibrationTarget[]
     const metric = raw['metric'];
     if (!(METRICS as readonly unknown[]).includes(metric)) throw new VentureError(`Target ${i + 1}: metric must be one of ${METRICS.join(', ')}`);
     const year = raw['year'];
-    if (typeof year !== 'number' || !Number.isInteger(year) || year < 1 || year > years) throw new VentureError(`Target ${i + 1}: year must be 1 to ${years}`);
+    if (typeof year !== 'number' || !Number.isInteger(year) || year < 1 || year > years) throw new VentureError(`Target ${i + 1}: year must be 1 to ${years}, the pro forma's own year counted from its first month, not a calendar year`);
     const value = raw['value'];
     if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e11) throw new VentureError(`Target ${i + 1}: value must be a number in the currency's units`);
     const source = words(raw['source'], `Target ${i + 1}'s source`, 200);

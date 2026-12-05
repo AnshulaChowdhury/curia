@@ -666,7 +666,18 @@ export class VentureProposalStore {
       if (f[ref] !== undefined) return made.get(`${what}:${f[ref] as string}`) ?? null;
       return f[id] === undefined ? null : inThisBusiness(table, f[id], what);
     };
-    for (const change of changes) {
+    for (const [i, change] of changes.entries()) {
+      try {
+        await makeOne(change);
+      } catch (err) {
+        // Say which change a store refused, so the agent can correct that one rather than resend the same call.
+        if (err instanceof VentureError) throw new VentureError(`Change ${i + 1} (${change.kind}): ${err.message}`, err.kind);
+        throw err;
+      }
+    }
+    return announced;
+
+    async function makeOne(change: ProposedChange): Promise<void> {
       const f = change.fields;
       switch (change.kind) {
         case 'goal': {
@@ -713,6 +724,5 @@ export class VentureProposalStore {
         }
       }
     }
-    return announced;
   }
 }

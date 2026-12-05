@@ -914,6 +914,10 @@
     "coordinator delegates a pro forma to the project manager": {
       "unstubbed": null,
       "reason": "New with the pro forma routing fix; not yet run (paid suite, opt-in agent). The first run records coverage."
+    },
+    "project manager builds a pro forma from figures in the request": {
+      "unstubbed": null,
+      "reason": "New with the pro forma-from-chat fix; not yet run (paid suite, opt-in agent). The first run records coverage."
     }
   }
 }

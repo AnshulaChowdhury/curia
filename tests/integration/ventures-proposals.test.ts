@@ -109,6 +109,11 @@ describeIf('projects: proposals from the assistant', () => {
     expect(rows.rowCount).toBe(0);
   });
 
+  it('says which change was refused when it is tried out', async () => {
+    const b = await biz('Which');
+    const bad = [{ kind: 'todo', title: 'Fine', owner: 'owner' }, { kind: 'measurable', name: 'Sales', unit: 'USD', owner: 'owner' }];
+    await expect(proposals.propose(CHAT, b.id, '', bad)).rejects.toThrow(/^Change 2 \(measurable\): unit must be one of/);
+  });
   it('trying a proposal out leaves nothing behind: no goal, no task, no event', async () => {
     const b = await biz('Nothing');
     const announce = vi.spyOn(taskRepo, 'announceManualTask');
