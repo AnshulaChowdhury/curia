@@ -1,6 +1,14 @@
 import type { Message, SseEvent, HistoryMessage } from './types.js';
 
 /**
+ * The owner's words without the note a page puts ahead of them for the assistant (e.g. "[On the Projects page, …]").
+ * The note is for the agents; the chat shows only what the owner typed.
+ */
+export function withoutPageNote(text: string): string {
+  return text.replace(/^\[On the [^\]\n]*page[^\]\n]*\]\n/, '');
+}
+
+/**
  * Friendly, user-facing text for a message.rejected reason code.
  *
  * Reason codes mirror MessageRejectedEvent.reason in src/bus/events.ts:

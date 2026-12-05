@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { useVentureProposal } from './useVentureProposal.js';
 import { VentureProposalCard } from './VentureProposalCard.js';
 import { onScreen } from './ProjectsAssistant.js';
+import { withoutPageNote } from './chat-utils.js';
 import type { Revision, VentureProposal } from './venture-proposal-client.js';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -93,6 +94,13 @@ describe('the projects proposal card', () => {
   it('tells the assistant which business is on screen', () => {
     expect(onScreen('n1')).toContain('business id n1');
     expect(onScreen(undefined)).toContain('no business chosen');
+  });
+  it('names the business on screen, on one line, and the chat shows only what the owner typed', () => {
+    expect(onScreen('n1', 'Moonray Coffee')).toBe('[On the Projects page, business "Moonray Coffee", id n1]\n');
+    expect(onScreen('n1', 'Odd ]\nname')).toBe('[On the Projects page, business "Odd name", id n1]\n');
+    expect(withoutPageNote(`${onScreen('n1', 'Moonray Coffee')}applied`)).toBe('applied');
+    expect(withoutPageNote(`${onScreen(undefined)}hello`)).toBe('hello');
+    expect(withoutPageNote('[a note of my own]\nhello')).toBe('[a note of my own]\nhello');
   });
 });
 

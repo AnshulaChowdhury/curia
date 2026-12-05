@@ -23,18 +23,22 @@ const NODE_TABS: Array<{ tab: NodeTab; label: string; to: `/projects/$nodeId/${N
 ];
 const keptByPersonal = (tab: ProjectsTab): boolean => (PERSONAL_TABS as readonly string[]).includes(tab);
 
-/** What kind of project is open, so a personal project shows only its own tabs. Unknown until read, or if it cannot be. */
-function useNodeKind(nodeId: string | undefined, client: Pick<typeof ventureClient, 'loadNodes'>): NodeKind | null {
-  const [kind, setKind] = useState<NodeKind | null>(null);
+/**
+ * The project that is open: its kind, so a personal project shows only its own tabs, and its name, for the assistant.
+ * Null until read, or if it cannot be.
+ */
+function useOpenNode(nodeId: string | undefined, client: Pick<typeof ventureClient, 'loadNodes'>): { kind: NodeKind; name: string } | null {
+  const [node, setNode] = useState<{ kind: NodeKind; name: string } | null>(null);
   useEffect(() => {
-    if (!nodeId) { setKind(null); return; }
+    if (!nodeId) { setNode(null); return; }
     let live = true;
     void client.loadNodes().then(load => {
-      if (live) setKind(load.state === 'ok' ? load.data.find(n => n.id === nodeId)?.kind ?? null : null);
+      const found = load.state === 'ok' ? load.data.find(n => n.id === nodeId) : undefined;
+      if (live) setNode(found ? { kind: found.kind, name: found.name } : null);
     });
     return () => { live = false; };
   }, [nodeId, client]);
-  return kind;
+  return node;
 }
 
 /**
@@ -45,7 +49,8 @@ export function ProjectsShell({ active, nodeId, children, client = ventureClient
   active: ProjectsTab; nodeId?: string; children: ReactNode; client?: Pick<typeof ventureClient, 'loadNodes'>;
 }) {
   const [theme, setTheme] = useTheme();
-  const personal = useNodeKind(nodeId, client) === 'personal';
+  const node = useOpenNode(nodeId, client);
+  const personal = node?.kind === 'personal';
   const tabs = NODE_TABS.filter(t => !personal || keptByPersonal(t.tab));
   // A personal project keeps a scorecard, issues, to-dos and files (ADR-098); any other tab of it says so rather than show nothing.
   const outside = personal && nodeId !== undefined && active !== 'overview' && active !== 'data' && !keptByPersonal(active);
@@ -77,7 +82,7 @@ export function ProjectsShell({ active, nodeId, children, client = ventureClient
           </nav>
           <div className="ven-scroll">
             <div className="ven-body">
-              <ProjectsAssistant nodeId={nodeId}>
+              <ProjectsAssistant nodeId={nodeId} name={node?.name ?? null}>
                 {version => (outside
                   ? (
                     <div className="dash-card" role="status">

@@ -1,7 +1,7 @@
 // apps/console/src/pages/chat/useChatSession.ts
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { apiFetch } from '../../api.js';
-import { currentChatId, keptInPlaceOf, makeMessage, parseSseEvent, pickRecoveredReply } from './chat-utils.js';
+import { currentChatId, keptInPlaceOf, makeMessage, parseSseEvent, pickRecoveredReply, withoutPageNote } from './chat-utils.js';
 import { endStep, startStep, trace, type Work } from './activity.js';
 import type { Message, HistoryMessage } from './types.js';
 
@@ -63,7 +63,7 @@ function historyToMessages(items: HistoryMessage[]): Message[] {
   return items.map((item) => ({
     id: item.id,
     kind: (item.role === 'assistant' ? 'agent' : 'user') as Message['kind'],
-    text: item.content,
+    text: item.role === 'assistant' ? item.content : withoutPageNote(item.content),
     html: item.html ?? undefined,
     timestamp: new Date(item.timestamp),
   }));
@@ -270,7 +270,7 @@ export function useChatSession(): ChatSession {
     if (watchdogRef.current) { clearTimeout(watchdogRef.current); watchdogRef.current = null; }
 
     // Optimistic append so the user sees their message immediately.
-    const sent = makeMessage('user', text, { timestamp: new Date() });
+    const sent = makeMessage('user', withoutPageNote(text), { timestamp: new Date() });
     setMessages((prev) => [...prev, sent]);
     const showWork = (next: Work | null) => { workRef.current = next; setWork(next); };
     showWork({ startedAt: Date.now(), steps: [] });
