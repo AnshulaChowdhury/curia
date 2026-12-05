@@ -8,11 +8,12 @@ import { PERSONAL_TABS, ventureClient, type NodeKind, type VentureLoad } from '.
 import { ProjectsAssistant } from './chat/ProjectsAssistant.js';
 import '../styles/projects.css';
 
-export type ProjectsTab = 'overview' | 'vision' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'files' | 'data';
+export type ProjectsTab = 'overview' | 'vision' | 'proforma' | 'rocks' | 'todos' | 'issues' | 'scorecard' | 'meeting' | 'files' | 'data';
 
 type NodeTab = Exclude<ProjectsTab, 'overview' | 'data'>;
 const NODE_TABS: Array<{ tab: NodeTab; label: string; to: `/projects/$nodeId/${NodeTab}` }> = [
   { tab: 'vision', label: 'Vision', to: '/projects/$nodeId/vision' },
+  { tab: 'proforma', label: 'Pro forma', to: '/projects/$nodeId/proforma' },
   { tab: 'scorecard', label: 'Scorecard', to: '/projects/$nodeId/scorecard' },
   { tab: 'rocks', label: 'Rocks', to: '/projects/$nodeId/rocks' },
   { tab: 'todos', label: 'To-dos', to: '/projects/$nodeId/todos' },
@@ -81,7 +82,7 @@ export function ProjectsShell({ active, nodeId, children, client = ventureClient
                   ? (
                     <div className="dash-card" role="status">
                       <h2 className="dash-card-title">Not part of a personal project</h2>
-                      <p className="dash-card-quiet">A personal project keeps a scorecard, issues, to-dos and files. Change it to a business on the Businesses tab to plan a vision, rocks and meetings.</p>
+                      <p className="dash-card-quiet">A personal project keeps a scorecard, issues, to-dos and files. Change it to a business on the Businesses tab to plan a vision, a pro forma, rocks and meetings.</p>
                     </div>
                   )
                   : <div key={version}>{children}</div>)}

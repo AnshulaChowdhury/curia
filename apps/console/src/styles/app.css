@@ -4716,3 +4716,6 @@ table.records-table tbody tr.active td { background: transparent; }
 .ven-edit { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px 22px; }
 .ven-edit-field { display: flex; flex-direction: column; gap: 1px; font-size: 12px; }
 .ven-edit-field input { font-size: 12px; padding: 3px 6px; }
+.ven-calibration { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px 22px; font-size: 12px; }
+.ven-calibration .bud-table { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ven-calibration tr.pf-off td, .ven-calibration tr.pf-off th { background: color-mix(in srgb, var(--app-amber) 12%, transparent); }

@@ -288,6 +288,7 @@ import { SplitProposalStore, type BudgetSplitter } from './budget/split-proposal
 import { VentureProposalStore } from './ventures/assistant/proposal-store.js';
 import { VentureReader, type VenturesAssistant } from './ventures/assistant/reader.js';
 import { ChatFileReader } from './chat-files/file-reader.js';
+import { ProFormaStore } from './ventures/pro-forma/pro-forma-store.js';
 import { NodeStore as VentureNodeStore } from './ventures/node-store.js';
 import { VisionStore as VentureVisionStore } from './ventures/vision-store.js';
 import { TractionStore as VentureTractionStore } from './ventures/traction-store.js';
@@ -1787,7 +1788,7 @@ async function main(): Promise<void> {
   const ventureIssues = new VentureIssueStore(pool);
   const ventureReader = new VentureReader(
     new VentureNodeStore(pool), new VentureVisionStore(pool), new VentureTractionStore(pool, taskRepo, config.timezone ?? 'UTC'),
-    ventureIssues, new VentureScorecardStore(pool, ventureIssues, config.timezone ?? 'UTC'),
+    ventureIssues, new VentureScorecardStore(pool, ventureIssues, config.timezone ?? 'UTC'), new ProFormaStore(pool),
   );
   const ventureProposals = new VentureProposalStore(pool, taskRepo, logger, config.timezone ?? 'UTC');
   const chatFileReader = new ChatFileReader(pool, injectionScanner);
